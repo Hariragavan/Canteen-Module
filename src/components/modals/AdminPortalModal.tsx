@@ -26,7 +26,7 @@ import {
   Truck,
   MessageSquareHeart,
   Fingerprint as FingerprintIcon,
-  Usb,
+  PlugZap,
   ShieldCheck,
   AlertTriangle,
   AlertCircle,
@@ -41,12 +41,12 @@ import {
 } from 'lucide-react';
 import type {
   BiometricAdapterType,
-  BiometricDeviceInfo,
   BiometricTemplateFormat,
+  FingerprintHardwareStatus,
   MealSlotConfig,
   MealSlotName,
 } from '../../types';
-import { biometricService } from '../../services/biometricService';
+import { apiClient } from '../../services/apiClient';
 import {
   faceMatcherService,
   findBestMatch,
@@ -67,6 +67,7 @@ const DEPARTMENTS = ['Staff', 'Employee'];
 export interface FingerSampleState {
   sampleIndex: number;
   isoTemplate: string;
+  captureId?: string;
   quality: number;
   bitmapData?: string;
   label?: string;
@@ -75,6 +76,8 @@ export interface FingerSampleState {
 export interface EnrolledFingerState {
   fingerName: string;
   isoTemplate: string;
+  enrolledCaptureId?: string;
+  isPersistedOnServer?: boolean;
   bitmapData: string;
   quality: number;
   samples: FingerSampleState[];
@@ -91,54 +94,8 @@ interface MultiSampleFingerCardProps {
   isScanning: boolean;
   themeColor?: 'emerald' | 'blue';
   fingerOptions: string[];
+  isDeviceConnected?: boolean;
 }
-
-const RealisticFingerprintSvg: React.FC<{
-  isScanning: boolean;
-  isComplete: boolean;
-  isEmerald: boolean;
-}> = ({ isScanning, isComplete, isEmerald }) => {
-  const glowClass = isEmerald ? 'animate-fp-ridges-emerald' : 'animate-fp-ridges-blue';
-
-  return (
-    <svg
-      viewBox="0 0 100 120"
-      className={`w-full h-full max-w-[80px] max-h-[105px] transition-all duration-300 ${
-        isComplete
-          ? isEmerald
-            ? 'text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.85)]'
-            : 'text-blue-400 drop-shadow-[0_0_10px_rgba(96,165,250,0.85)]'
-          : isScanning
-          ? `${glowClass}`
-          : 'text-slate-600 group-hover:text-slate-500'
-      }`}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      {/* Outer Whorl Arcs */}
-      <path d="M 16 80 C 14 48, 24 22, 50 18 C 76 22, 86 48, 84 80" />
-      <path d="M 22 88 C 20 58, 28 30, 50 26 C 72 30, 80 58, 78 88" />
-      <path d="M 28 94 C 26 66, 33 38, 50 34 C 67 38, 74 66, 72 94" />
-
-      {/* Mid Contours & Loops */}
-      <path d="M 34 98 C 32 73, 38 46, 50 42 C 62 46, 68 73, 66 98" />
-      <path d="M 40 100 C 38 80, 43 54, 50 50 C 57 54, 62 80, 60 100" />
-
-      {/* Core Loop & Minutiae */}
-      <path d="M 46 95 C 44 85, 46 62, 50 58 C 54 62, 56 85, 54 95" />
-      <path d="M 50 66 L 50 86" strokeWidth="2.2" />
-
-      {/* Delta Ridges / Lower Branching */}
-      <path d="M 18 90 C 22 96, 28 104, 34 110" />
-      <path d="M 82 90 C 78 96, 72 104, 66 110" />
-      <path d="M 26 102 C 30 106, 36 111, 42 114" />
-      <path d="M 74 102 C 70 106, 64 111, 58 114" />
-    </svg>
-  );
-};
 
 const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
   cardTitle,
@@ -149,10 +106,11 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
   isScanning,
   themeColor = 'emerald',
   fingerOptions,
+  isDeviceConnected = true,
 }) => {
   const isEmerald = themeColor === 'emerald';
   const samplesCount = finger.samples?.length || 0;
-  const isComplete = samplesCount >= 3;
+  const isComplete = samplesCount >= 3 || Boolean(finger.isPersistedOnServer && (finger.quality > 0 || samplesCount > 0));
 
   const nextStepLabel =
     samplesCount === 0
@@ -161,7 +119,7 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
       ? '2. Angle Tilt (Edges)'
       : samplesCount === 2
       ? '3. Firm Press (Tip)'
-      : '3/3 Captured (Enrolled)';
+      : '3/3 Enrolled';
 
   return (
     <div
@@ -191,7 +149,7 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
               <span className="text-rose-500">*</span>
             </h4>
             <span className="text-[10px] text-slate-400 font-medium font-mono">
-              {samplesCount}/3 Scans Enrolled
+              {finger.isPersistedOnServer ? 'Encrypted on Server' : `${samplesCount}/3 Scans`}
             </span>
           </div>
         </div>
@@ -201,7 +159,7 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
           {isComplete ? (
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 font-mono">
               <CheckCircle2 className="w-3 h-3 text-emerald-600 mr-1 shrink-0" />
-              <span>Best: {finger.quality}%</span>
+              <span>{finger.quality > 0 ? `Q:${finger.quality}%` : 'Enrolled'}</span>
             </span>
           ) : samplesCount > 0 ? (
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 font-mono">
@@ -213,11 +171,11 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
             </span>
           )}
 
-          {samplesCount > 0 && (
+          {(samplesCount > 0 || finger.isPersistedOnServer) && (
             <button
               type="button"
               onClick={onReset}
-              title="Reset and re-scan this touch"
+              title="Reset and re-scan this finger"
               className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -228,7 +186,6 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
 
       {/* Main Card Body */}
       <div className="p-3.5 space-y-3">
-        {/* Finger Name Selector Dropdown */}
         <div>
           <select
             value={finger.fingerName}
@@ -243,146 +200,52 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
           </select>
         </div>
 
-        {/* Modern Mobile Biometric Sensor Pod & Tracing HUD */}
-        <div className="relative h-44 bg-gradient-to-b from-slate-950 via-slate-900 to-black rounded-2xl border border-slate-800 flex items-center justify-center overflow-hidden shadow-inner group">
-          {/* Subtle Grid Matrix Background */}
-          <div className="absolute inset-0 bg-[radial-gradient(#334155_1px,transparent_1px)] [background-size:12px_12px] opacity-40 pointer-events-none" />
-
-          {/* Corner Biometric Tech Brackets */}
-          <div
-            className={`absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 rounded-tl-sm pointer-events-none transition-colors ${
-              isScanning
-                ? isEmerald
-                  ? 'border-emerald-400 animate-pulse'
-                  : 'border-blue-400 animate-pulse'
-                : 'border-slate-700'
-            }`}
-          />
-          <div
-            className={`absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 rounded-tr-sm pointer-events-none transition-colors ${
-              isScanning
-                ? isEmerald
-                  ? 'border-emerald-400 animate-pulse'
-                  : 'border-blue-400 animate-pulse'
-                : 'border-slate-700'
-            }`}
-          />
-          <div
-            className={`absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 rounded-bl-sm pointer-events-none transition-colors ${
-              isScanning
-                ? isEmerald
-                  ? 'border-emerald-400 animate-pulse'
-                  : 'border-blue-400 animate-pulse'
-                : 'border-slate-700'
-            }`}
-          />
-          <div
-            className={`absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 rounded-br-sm pointer-events-none transition-colors ${
-              isScanning
-                ? isEmerald
-                  ? 'border-emerald-400 animate-pulse'
-                  : 'border-blue-400 animate-pulse'
-                : 'border-slate-700'
-            }`}
-          />
-
-          {/* Center Pod: Realistic Fingerprint + Phone Animations */}
-          <div className="relative flex items-center justify-center w-32 h-32">
-            {/* Circular 360 Progress Gauge (Enrolled Samples / 3) */}
-            <svg className="w-32 h-32 transform -rotate-90 pointer-events-none absolute inset-0">
-              <circle
-                cx="64"
-                cy="64"
-                r="56"
-                stroke="currentColor"
-                strokeWidth="3"
-                className="text-slate-800/80"
-                fill="transparent"
-              />
-              <circle
-                cx="64"
-                cy="64"
-                r="56"
-                stroke="currentColor"
-                strokeWidth="3.5"
-                strokeDasharray={351.86}
-                strokeDashoffset={351.86 - (351.86 * samplesCount) / 3}
-                strokeLinecap="round"
-                className={`transition-all duration-700 ${
-                  isEmerald ? 'text-emerald-400' : 'text-blue-400'
-                }`}
-                fill="transparent"
-              />
-            </svg>
-
-            {/* Ultrasonic Ripple Waves (Expanding when scanning like phone screen touch) */}
-            {isScanning && (
-              <>
-                <div
-                  className={`absolute w-20 h-20 rounded-full border pointer-events-none animate-fp-ripple-1 ${
-                    isEmerald ? 'border-emerald-400/70' : 'border-blue-400/70'
-                  }`}
-                />
-                <div
-                  className={`absolute w-20 h-20 rounded-full border pointer-events-none animate-fp-ripple-2 ${
-                    isEmerald ? 'border-emerald-400/50' : 'border-blue-400/50'
-                  }`}
-                />
-                <div
-                  className={`absolute w-20 h-20 rounded-full border pointer-events-none animate-fp-ripple-3 ${
-                    isEmerald ? 'border-emerald-400/30' : 'border-blue-400/30'
-                  }`}
-                />
-              </>
-            )}
-
-            {/* Central Graphic: Bitmap image if enrolled or Phone-style SVG */}
-            {finger.bitmapData && !isScanning ? (
-              <div className="relative w-20 h-20 rounded-2xl overflow-hidden bg-slate-900 border border-slate-700 flex items-center justify-center shadow-lg">
+        {/* Optical Hardware Capture Preview Pod (No Fake Animations — Only Real SDK BMP Preview) */}
+        <div
+          className={`relative h-44 rounded-2xl border flex items-center justify-center overflow-hidden shadow-inner ${
+            isScanning
+              ? 'bg-blue-950/95 border-blue-500'
+              : isComplete
+              ? 'bg-slate-950 border-emerald-600/50'
+              : 'bg-slate-950 border-slate-800'
+          }`}
+        >
+          <div className="relative flex flex-col items-center justify-center px-3 text-center">
+            {isScanning ? (
+              <div className="flex flex-col items-center gap-2 text-blue-300">
+                <Loader2 className="w-8 h-8 animate-spin text-blue-400" />
+                <span className="text-[11px] font-mono font-bold uppercase tracking-wider">
+                  Fingerprint Scanning
+                </span>
+                <span className="text-[10px] text-blue-200/80">
+                  Place finger flat on scanner glass
+                </span>
+              </div>
+            ) : finger.bitmapData && !finger.bitmapData.startsWith('data:image/svg') ? (
+              <div className="relative w-24 h-28 rounded-xl overflow-hidden bg-slate-900 border border-slate-700 flex items-center justify-center shadow-lg">
                 <img
                   src={finger.bitmapData}
-                  alt={`${cardTitle} scan`}
-                  className={`w-full h-full object-contain transition-transform duration-300 group-hover:scale-105 ${
-                    finger.bitmapData.startsWith('data:image/svg+xml') ? '' : 'filter invert contrast-125'
-                  }`}
+                  alt={`${cardTitle} hardware capture`}
+                  className="w-full h-full object-contain filter invert contrast-125"
                 />
-                <div className="absolute inset-0 bg-emerald-500/10 pointer-events-none" />
+              </div>
+            ) : isComplete ? (
+              <div className="flex flex-col items-center gap-1.5 text-emerald-300">
+                <ShieldCheck className="w-9 h-9 text-emerald-400" />
+                <span className="text-[11px] font-mono font-bold">
+                  {finger.isPersistedOnServer ? 'Encrypted Template Stored' : 'Template Merged & Ready'}
+                </span>
+                <span className="text-[10px] text-slate-400 font-mono">
+                  Raw image not stored at rest
+                </span>
               </div>
             ) : (
-              <div className="relative flex items-center justify-center">
-                <RealisticFingerprintSvg
-                  isScanning={isScanning}
-                  isComplete={isComplete}
-                  isEmerald={isEmerald}
-                />
-                {isComplete && !isScanning && (
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <div className="w-7 h-7 rounded-full bg-emerald-500/90 text-white flex items-center justify-center shadow-lg shadow-emerald-500/50 animate-in zoom-in-75">
-                      <CheckCircle2 className="w-5 h-5 text-white" />
-                    </div>
-                  </div>
-                )}
+              <div className="flex flex-col items-center gap-1.5 text-slate-400">
+                <FingerprintIcon className={`w-9 h-9 ${isDeviceConnected ? 'text-slate-500' : 'text-rose-500/70'}`} />
+                <span className="text-[11px] font-mono font-semibold text-slate-300">
+                  {isDeviceConnected ? 'Ready to Scan' : 'Sensor Disconnected'}
+                </span>
               </div>
-            )}
-
-            {/* Phone-Style Sweeping Tracing Laser Beam */}
-            {isScanning && (
-              <>
-                <div
-                  className={`absolute inset-x-1 h-0.5 pointer-events-none z-20 animate-fp-trace ${
-                    isEmerald
-                      ? 'bg-gradient-to-r from-transparent via-emerald-300 to-transparent shadow-[0_0_12px_rgba(52,211,153,1)]'
-                      : 'bg-gradient-to-r from-transparent via-blue-300 to-transparent shadow-[0_0_12px_rgba(96,165,250,1)]'
-                  }`}
-                />
-                <div
-                  className={`absolute inset-x-0 h-4 blur-xs pointer-events-none z-10 animate-fp-trace ${
-                    isEmerald
-                      ? 'bg-gradient-to-r from-transparent via-emerald-400/25 to-transparent'
-                      : 'bg-gradient-to-r from-transparent via-blue-400/25 to-transparent'
-                  }`}
-                />
-              </>
             )}
           </div>
 
@@ -399,50 +262,21 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
                 Quality: {finger.quality}%
               </span>
             ) : isScanning ? (
-              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-950/90 text-amber-300 border border-amber-500/40 animate-pulse">
-                Tracing...
+              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-blue-900/90 text-blue-200 border border-blue-400/50">
+                Waiting for Finger
               </span>
             ) : null}
           </div>
 
-          {/* Top-Left Badge: Touch step hint */}
+          {/* Top-Left Badge */}
           <div className="absolute top-2 left-2.5 z-10">
             <span className="text-[10px] font-mono text-slate-400 bg-slate-900/80 px-2 py-0.5 rounded-full border border-slate-800">
-              {samplesCount === 0
-                ? 'Angle 1: Flat'
-                : samplesCount === 1
-                ? 'Angle 2: Tilt'
-                : samplesCount === 2
-                ? 'Angle 3: Firm'
-                : 'Enrolled'}
-            </span>
-          </div>
-
-          {/* Bottom Banner: Real-time Phone Scanning Guidance */}
-          <div className="absolute bottom-1.5 inset-x-2 text-center pointer-events-none z-10">
-            <span
-              className={`text-[9.5px] font-medium font-mono px-2.5 py-0.5 rounded-md border shadow-2xs ${
-                isScanning
-                  ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500/40 animate-pulse'
-                  : isComplete
-                  ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600/30'
-                  : 'bg-slate-950/85 text-slate-400 border-slate-800'
-              }`}
-            >
-              {isScanning
-                ? '⚡ Tracing biometric ridges on scanner...'
-                : isComplete
-                ? '✓ All 3 touch samples enrolled successfully'
-                : samplesCount === 0
-                ? 'Place flat center of finger on glass'
-                : samplesCount === 1
-                ? 'Tilt finger slightly to capture outer ridges'
-                : 'Press tip firmly on scanner glass'}
+              {isComplete ? 'Enrolled' : `Tap ${samplesCount + 1} of 3`}
             </span>
           </div>
         </div>
 
-        {/* 3-Tap Progressive Steps (Flat, Tilt, Firm) */}
+        {/* 3-Tap Progressive Steps */}
         <div className="grid grid-cols-3 gap-1.5">
           {[
             { idx: 1, name: '1. Flat', desc: 'Center' },
@@ -450,8 +284,8 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
             { idx: 3, name: '3. Firm', desc: 'Tip' },
           ].map(({ idx, name, desc }) => {
             const sample = (finger.samples || []).find((s) => s.sampleIndex === idx);
-            const isDone = Boolean(sample);
-            const isCurrent = samplesCount + 1 === idx;
+            const isDone = Boolean(sample) || Boolean(finger.isPersistedOnServer && isComplete);
+            const isCurrent = !isComplete && samplesCount + 1 === idx;
 
             return (
               <div
@@ -467,9 +301,9 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
                 <div className="text-[10px] font-bold">{name}</div>
                 <div className="text-[9px] font-mono mt-0.5 font-semibold">
                   {isDone ? (
-                    <span className="text-emerald-700">✓ {sample?.quality}%</span>
+                    <span className="text-emerald-700">{sample?.quality ? `${sample.quality}%` : 'Saved'}</span>
                   ) : isCurrent ? (
-                    <span className="text-amber-700 font-bold animate-pulse">Next Tap</span>
+                    <span className="text-amber-700 font-bold">Next Tap</span>
                   ) : (
                     <span className="text-slate-400">{desc}</span>
                   )}
@@ -488,7 +322,7 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
           disabled={isScanning || isComplete}
           className={`w-full py-2.5 rounded-xl text-xs font-bold shadow-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
             isScanning
-              ? 'bg-amber-500 text-white animate-pulse'
+              ? 'bg-blue-600 text-white'
               : isComplete
               ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 cursor-default font-extrabold'
               : isEmerald
@@ -499,19 +333,17 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
           {isScanning ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Tracing Ridges on Sensor...</span>
+              <span>Scanning Finger...</span>
             </>
           ) : isComplete ? (
             <>
               <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-              <span>✓ Touch Enrolled (3/3 Complete)</span>
+              <span>Fingerprint Enrolled</span>
             </>
           ) : (
             <>
               <FingerprintIcon className="w-4 h-4" />
-              <span>
-                Capture Tap {samplesCount + 1}: {nextStepLabel}
-              </span>
+              <span>Register Fingerprint ({nextStepLabel})</span>
             </>
           )}
         </button>
@@ -905,17 +737,19 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
   const [editIsScanningFp2, setEditIsScanningFp2] = useState<boolean>(false);
   const [editErrorMessage, setEditErrorMessage] = useState<string | null>(null);
 
-  // New Registration form state (strictly: photo, name, id, dept)
+  // New Registration form state
   const [formData, setFormData] = useState<{
     id: string;
     name: string;
     dept: string;
+    mealEligible: boolean;
     photo: string;
     face_descriptor: number[] | null;
   }>({
     id: '',
     name: '',
     dept: 'Employee',
+    mealEligible: true,
     photo: '',
     face_descriptor: null,
   });
@@ -972,17 +806,6 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     }
   }, [notification]);
 
-  const [sensorInfo, setSensorInfo] = useState<BiometricDeviceInfo>({
-    id: 'auto',
-    adapterType: 'auto',
-    isConnected: false,
-    make: 'Universal Sensor',
-    model: 'ZKTeco Live20M / RD',
-    serialNo: '',
-    width: 300,
-    height: 400,
-  });
-
   const [capturedSensorMeta, setCapturedSensorMeta] = useState<{
     make: string;
     model: string;
@@ -1000,10 +823,47 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     height: 400,
   });
 
+  const [hwStatus, setHwStatus] = useState<FingerprintHardwareStatus>({
+    connected: false,
+    deviceName: '',
+    serialNumber: '',
+    firmwareVersion: '',
+    sdkInitialized: false,
+    sensorCount: 0,
+    errorMessage: '',
+  });
+  const [hwPhase, setHwPhase] = useState<'initializing' | 'connected' | 'disconnected' | 'scanning'>('disconnected');
+  const [hwBusy, setHwBusy] = useState<boolean>(false);
+
   const checkSensorInAdmin = async () => {
-    await biometricService.loadConfig();
-    const info = await biometricService.checkDevice(true);
-    setSensorInfo(info);
+    setHwPhase('initializing');
+    setHwBusy(true);
+    try {
+      const status = await apiClient.getFingerprintStatus();
+      setHwStatus(status);
+      setHwPhase(status.connected ? 'connected' : 'disconnected');
+    } finally {
+      setHwBusy(false);
+    }
+  };
+
+  const handleConnectScanner = async () => {
+    setHwPhase('initializing');
+    setHwBusy(true);
+    try {
+      const status = await apiClient.connectFingerprintScanner(0);
+      setHwStatus(status);
+      setHwPhase(status.connected ? 'connected' : 'disconnected');
+      if (status.connected) {
+        soundEngine.playVerificationChime();
+        showNotification('success', 'Sensor Connected', 'Fingerprint sensor is connected and ready.');
+      } else {
+        soundEngine.playWarningBuzzer();
+        showNotification('error', 'Sensor Disconnected', status.errorMessage || 'Unable to connect sensor.');
+      }
+    } finally {
+      setHwBusy(false);
+    }
   };
 
   useEffect(() => {
@@ -1012,27 +872,10 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     }
   }, [isOpen, isRegisteringNew, editingEmployee?.id]);
 
-  // Shared helper: checks whether a scanned template conflicts with the other finger
-  const checkMatchesFinger = async (
-    probe: string,
-    targetIso: string,
-    targetSamples: FingerSampleState[] = [],
-    adapterHint: BiometricAdapterType = 'auto'
-  ): Promise<boolean> => {
-    if (!probe) return false;
-    const allTargets = [targetIso, ...targetSamples.map((s) => s.isoTemplate)].filter(Boolean);
-    for (const t of allTargets) {
-      const m = await biometricService.verifyPair(probe, t, adapterHint);
-      if (m.isMatch) return true;
-    }
-    return false;
-  };
-
   // Shared single finger capture & validation pipeline for both Registration & Edit
   const executeFingerScan = async ({
     currentFinger,
     otherFinger,
-    otherLabel,
     excludeEmpId,
     setFinger,
     setScanning,
@@ -1041,7 +884,6 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
   }: {
     currentFinger: EnrolledFingerState;
     otherFinger: EnrolledFingerState;
-    otherLabel: string;
     excludeEmpId?: string;
     setFinger: (val: EnrolledFingerState) => void;
     setScanning: (val: boolean) => void;
@@ -1049,6 +891,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     cardLabel: string;
   }) => {
     setScanning(true);
+    setHwPhase('scanning');
     setErr(null);
     soundEngine.playScannerBeep();
     try {
@@ -1058,106 +901,125 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         return;
       }
 
-      const res = await biometricService.captureFingerprint(60, 8);
-      if (res.success && res.template) {
-        // 1. Live Finger Detection (for optical modules like ZKTeco Live20M)
+      // Check real Live20M bridge connection before scanning
+      let status = await apiClient.getFingerprintStatus();
+      if (!status.connected && status.sensorCount > 0) {
+        status = await apiClient.connectFingerprintScanner(0);
+      }
+      setHwStatus(status);
+      if (!status.connected) {
+        setHwPhase('disconnected');
+        soundEngine.playWarningBuzzer();
+        const dMsg = status.errorMessage || 'Sensor Disconnected. Connect the fingerprint sensor first.';
+        setErr(dMsg);
+        showNotification('error', 'Sensor Disconnected', dMsg);
+        return;
+      }
+
+      const res = await apiClient.captureFingerprintSample(10000, 55);
+      setHwPhase('connected');
+
+      if (res.success && res.captureId) {
         if (res.livenessPassed === false) {
           soundEngine.playWarningBuzzer();
-          const lMsg = 'Liveness check failed. Please place a real finger cleanly on the optical glass.';
+          const lMsg = 'Liveness check failed. Place a real finger cleanly on the optical prism.';
           setErr(lMsg);
           showNotification('warning', 'Liveness Failed', lMsg);
           return;
         }
 
-        // 2. Minimum 60% quality threshold
-        if (res.quality < 60) {
+        const q = res.quality || 0;
+        if (q < 55) {
           soundEngine.playWarningBuzzer();
-          const qMsg = `Touch quality was ${res.quality}%. Minimum 60% quality is required. Please press firmly and scan again.`;
+          const qMsg = `Poor fingerprint quality (${q}%). Minimum 55% quality is required. Press firmly and scan again.`;
           setErr(qMsg);
-          showNotification('warning', 'Low Quality Scan', qMsg);
-          return;
-        }
-
-        // 3. Check duplicate against any other registered worker
-        const dup = await biometricService.checkDuplicate(
-          res.template,
-          excludeEmpId,
-          canteenService.getFingerprints()
-        );
-        if (dup.isDuplicate) {
-          soundEngine.playWarningBuzzer();
-          const dMsg = `This touch matches registered worker: ${dup.matchedName} (${dup.matchedId})! Duplicate registration is not allowed.`;
-          setErr(dMsg);
-          showNotification('error', 'Duplicate Touch Detected', dMsg);
-          return;
-        }
-
-        // 4. Check collision with the other touch on this form (Primary vs Backup)
-        const collidesWithOther = await checkMatchesFinger(
-          res.template,
-          otherFinger.isoTemplate,
-          otherFinger.samples,
-          res.adapterType
-        );
-        if (collidesWithOther) {
-          soundEngine.playWarningBuzzer();
-          const cMsg = `${cardLabel} cannot match ${otherLabel}. Please scan a different finger.`;
-          setErr(cMsg);
-          showNotification('warning', 'Finger Conflict', cMsg);
+          showNotification('warning', 'Poor Fingerprint Quality', qMsg);
           return;
         }
 
         setCapturedSensorMeta({
-          make: res.make,
-          model: res.model,
-          serialNo: res.serialNo,
-          adapterType: res.adapterType,
-          templateFormat: res.templateFormat,
-          width: res.imageWidth || 300,
-          height: res.imageHeight || 400,
+          make: 'ZKTeco',
+          model: res.deviceName?.replace(/^ZKTeco\s*/i, '') || 'Live20M',
+          serialNo: res.serialNumber || status.serialNumber,
+          adapterType: 'zkteco-live20m',
+          templateFormat: 'ZKFINGER_V10',
+          width: res.width || 300,
+          height: res.height || 400,
         });
 
         const nextIndex = currentSamples.length + 1;
         const newSample: FingerSampleState = {
           sampleIndex: nextIndex,
-          isoTemplate: res.template,
-          quality: res.quality,
-          bitmapData: res.bitmapData,
+          isoTemplate: res.captureId,
+          captureId: res.captureId,
+          quality: q,
+          bitmapData: res.bitmapData || '',
           label: SAMPLE_LABELS[currentSamples.length] || `Scan ${nextIndex}`,
         };
 
         const updatedSamples = [...currentSamples, newSample];
         const bestSample = [...updatedSamples].sort((a, b) => b.quality - a.quality)[0];
 
-        soundEngine.playVerificationChime();
-        setFinger({
-          fingerName: currentFinger.fingerName,
-          isoTemplate: bestSample.isoTemplate,
-          bitmapData: bestSample.bitmapData || '',
-          quality: bestSample.quality,
-          samples: updatedSamples,
-        });
-
+        // On 3/3 samples: execute SDK DBMerge + backend 1:N duplicate identification
         if (updatedSamples.length >= 3) {
-          const sMsg = `✓ ${cardLabel} (${res.make} ${res.model}): All 3 scans captured (Best: ${bestSample.quality}%)!`;
+          const enrollRes = await apiClient.enrollFingerprintSamples({
+            captureIds: updatedSamples.map((s) => s.captureId || s.isoTemplate).filter(Boolean),
+            employeeId: excludeEmpId,
+            otherCaptureId: otherFinger.enrolledCaptureId || (otherFinger.isoTemplate.startsWith('cap_') ? otherFinger.isoTemplate : undefined),
+          });
+
+          if (!enrollRes.success || !enrollRes.enrolledCaptureId) {
+            soundEngine.playWarningBuzzer();
+            const eMsg = enrollRes.matchedEmployee
+              ? `Duplicate fingerprint! Matches ${enrollRes.matchedEmployee.employeeName} (${enrollRes.matchedEmployee.employeeId}).`
+              : enrollRes.errorMessage || 'Template merge / duplicate check failed.';
+            setErr(eMsg);
+            showNotification(
+              enrollRes.duplicate ? 'error' : 'warning',
+              enrollRes.duplicate ? 'Duplicate Fingerprint' : 'Merge Failed',
+              eMsg
+            );
+            return;
+          }
+
+          soundEngine.playVerificationChime();
+          setFinger({
+            fingerName: currentFinger.fingerName,
+            isoTemplate: enrollRes.enrolledCaptureId,
+            enrolledCaptureId: enrollRes.enrolledCaptureId,
+            isPersistedOnServer: false,
+            bitmapData: bestSample.bitmapData || '',
+            quality: bestSample.quality,
+            samples: updatedSamples,
+          });
+          const sMsg = `${cardLabel} merged (3/3) and verified!`;
           setSuccessMessage(sMsg);
           showNotification('success', `${cardLabel} Enrolled`, sMsg);
         } else {
+          soundEngine.playVerificationChime();
+          setFinger({
+            fingerName: currentFinger.fingerName,
+            isoTemplate: bestSample.captureId || '',
+            bitmapData: bestSample.bitmapData || '',
+            quality: bestSample.quality,
+            samples: updatedSamples,
+          });
           showNotification(
             'info',
-            `${cardLabel} (Scan ${nextIndex}/3)`,
-            `Scan ${nextIndex} captured via ${res.make} ${res.model} (${res.quality}% quality).`
+            `${cardLabel} (Tap ${nextIndex}/3)`,
+            `Tap ${nextIndex} captured (Quality: ${q}%). Scan ${3 - nextIndex} more tap(s) to merge template.`
           );
         }
       } else {
         soundEngine.playWarningBuzzer();
-        const eMsg = res.errorDescription || 'Scan timed out or failed. Please try again.';
+        const eMsg = res.errorMessage || 'Finger not detected or capture timed out.';
         setErr(eMsg);
-        showNotification('error', 'Sensor Alert', eMsg);
+        showNotification('error', 'Capture Failed', eMsg);
       }
     } catch (e: any) {
+      setHwPhase('disconnected');
       soundEngine.playWarningBuzzer();
-      const errM = e.message || 'Sensor communication error.';
+      const errM = e.message || 'Hardware bridge communication error.';
       setErr(errM);
       showNotification('error', 'Sensor Error', errM);
     } finally {
@@ -1169,7 +1031,6 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     executeFingerScan({
       currentFinger: finger1,
       otherFinger: finger2,
-      otherLabel: 'Backup Touch',
       excludeEmpId: formData.id,
       setFinger: setFinger1,
       setScanning: setIsScanningFp1,
@@ -1191,7 +1052,6 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     executeFingerScan({
       currentFinger: finger2,
       otherFinger: finger1,
-      otherLabel: 'Primary Touch',
       excludeEmpId: formData.id,
       setFinger: setFinger2,
       setScanning: setIsScanningFp2,
@@ -1319,48 +1179,16 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       return;
     }
 
-    const f1Complete = Boolean(finger1.isoTemplate && f1Samples.length >= 3);
-    const f2Complete = Boolean(finger2.isoTemplate && f2Samples.length >= 3);
+    const f1Complete = Boolean((finger1.enrolledCaptureId || finger1.isoTemplate) && f1Samples.length >= 3);
+    const f2Complete = Boolean((finger2.enrolledCaptureId || finger2.isoTemplate) && f2Samples.length >= 3);
     const hasFingerprint = f1Complete || f2Complete;
 
     if (!hasFace && !hasFingerprint) {
       soundEngine.playWarningBuzzer();
-      const msg = 'Biometric Required: Please register either Face ID (Camera / Photo) OR Fingerprint (3/3 scans).';
+      const msg = 'Biometric Required: Please register either Face ID OR Fingerprint (3/3 taps) with non-empty template.';
       setErrorMessage(msg);
       showNotification('warning', 'Biometric Enrollment Required', msg);
       return;
-    }
-
-    // Check if Backup Touch matches Primary Touch when both are enrolled
-    if (f1Complete && f2Complete && (await checkMatchesFinger(finger2.isoTemplate, finger1.isoTemplate, f1Samples, capturedSensorMeta.adapterType))) {
-      soundEngine.playWarningBuzzer();
-      const msg = 'Backup Touch cannot match Primary Touch. Please scan a different finger.';
-      setErrorMessage(msg);
-      showNotification('warning', 'Primary Touch Conflict', msg);
-      return;
-    }
-
-    // Check duplicate with all already registered personnel (any other user's touch)
-    if (f1Complete) {
-      const dup1 = await biometricService.checkDuplicate(finger1.isoTemplate, cleanId, canteenService.getFingerprints());
-      if (dup1.isDuplicate) {
-        soundEngine.playWarningBuzzer();
-        const msg = `Primary Touch matches registered worker: ${dup1.matchedName} (${dup1.matchedId})! Duplicate registration is not allowed.`;
-        setErrorMessage(msg);
-        showNotification('error', 'Duplicate Touch Detected', msg);
-        return;
-      }
-    }
-
-    if (f2Complete) {
-      const dup2 = await biometricService.checkDuplicate(finger2.isoTemplate, cleanId, canteenService.getFingerprints());
-      if (dup2.isDuplicate) {
-        soundEngine.playWarningBuzzer();
-        const msg = `Backup Touch matches registered worker: ${dup2.matchedName} (${dup2.matchedId})! Duplicate registration is not allowed.`;
-        setErrorMessage(msg);
-        showNotification('error', 'Duplicate Touch Detected', msg);
-        return;
-      }
     }
 
     setIsSubmitting(true);
@@ -1377,7 +1205,9 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         id: cleanId,
         name: cleanName,
         dept: formData.dept,
-        photo: formData.photo || finger1.bitmapData || finger2.bitmapData || '',
+        mealEligible: formData.mealEligible,
+        registrationStatus: hasFingerprint ? 'REGISTERED' : 'PENDING',
+        photo: formData.photo || '',
         face_descriptor: formData.face_descriptor || null,
         embedding: formData.face_descriptor || null,
         confidence: 0.99,
@@ -1391,7 +1221,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       // 1. Save to Employee store
       await canteenService.addEmployee(newEmployee);
 
-      // 2. Save Universal Biometric Fingerprint record if fingerprint was enrolled
+      // 2. Save Encrypted Fingerprint record if fingerprint was enrolled (never persist raw images)
       if (hasFingerprint) {
         await canteenService.saveFingerprint({
           employeeId: cleanId,
@@ -1404,26 +1234,30 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
           templateFormat: capturedSensorMeta.templateFormat,
           imageWidth: capturedSensorMeta.width,
           imageHeight: capturedSensorMeta.height,
-          biometricVersion: 'v2-universal',
+          biometricVersion: 'v3-encrypted',
           finger1: {
             fingerName: finger1.fingerName,
-            template: finger1.isoTemplate || '',
-            isoTemplate: finger1.isoTemplate || '',
+            enrolledCaptureId: finger1.enrolledCaptureId || '',
+            captureId: finger1.enrolledCaptureId || '',
+            template: '',
+            isoTemplate: finger1.enrolledCaptureId || finger1.isoTemplate || '',
             templateFormat: capturedSensorMeta.templateFormat,
-            bitmapData: finger1.bitmapData || '',
+            bitmapData: '',
             quality: finger1.quality || 0,
-            samples: finger1.samples || [],
+            samples: (finger1.samples || []).map((s) => ({ ...s, bitmapData: '' })),
           },
           finger2: {
             fingerName: finger2.fingerName,
-            template: finger2.isoTemplate || '',
-            isoTemplate: finger2.isoTemplate || '',
+            enrolledCaptureId: finger2.enrolledCaptureId || '',
+            captureId: finger2.enrolledCaptureId || '',
+            template: '',
+            isoTemplate: finger2.enrolledCaptureId || finger2.isoTemplate || '',
             templateFormat: capturedSensorMeta.templateFormat,
-            bitmapData: finger2.bitmapData || '',
+            bitmapData: '',
             quality: finger2.quality || 0,
-            samples: finger2.samples || [],
+            samples: (finger2.samples || []).map((s) => ({ ...s, bitmapData: '' })),
           },
-        });
+        } as any);
       }
 
       soundEngine.playVerificationChime();
@@ -1432,7 +1266,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         : hasFace
         ? 'Face ID'
         : 'Fingerprint Touch ID';
-      const sMsg = `✓ Successfully registered ${cleanName} (${cleanId}) with ${modesSummary}! Ready for next worker.`;
+      const sMsg = `Successfully registered ${cleanName} (${cleanId}) with ${modesSummary}! Ready for next worker.`;
       setSuccessMessage(sMsg);
       showNotification('success', 'Registration Completed', sMsg);
       loadEmployees();
@@ -1447,6 +1281,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         id: nextId,
         name: '',
         dept: formData.dept,
+        mealEligible: true,
         photo: '',
         face_descriptor: null,
       });
@@ -1525,17 +1360,17 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       const f1Samples: FingerSampleState[] = Array.isArray(existingFp.finger1?.samples) && existingFp.finger1.samples.length > 0
         ? existingFp.finger1.samples.map((s) => ({
             sampleIndex: s.sampleIndex,
-            isoTemplate: s.isoTemplate,
+            isoTemplate: s.isoTemplate || '',
             quality: s.quality,
-            bitmapData: s.bitmapData || '',
+            bitmapData: '',
             label: s.label || '',
           }))
-        : existingFp.finger1?.isoTemplate
+        : (existingFp.finger1 as any)?.enrolled || existingFp.finger1?.isoTemplate
         ? [{
             sampleIndex: 1,
-            isoTemplate: existingFp.finger1.isoTemplate,
-            quality: existingFp.finger1.quality || 80,
-            bitmapData: existingFp.finger1.bitmapData || '',
+            isoTemplate: existingFp.finger1?.isoTemplate || '',
+            quality: existingFp.finger1?.quality || 80,
+            bitmapData: '',
             label: 'Flat Touch',
           }]
         : [];
@@ -1543,32 +1378,37 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       const f2Samples: FingerSampleState[] = Array.isArray(existingFp.finger2?.samples) && existingFp.finger2.samples.length > 0
         ? existingFp.finger2.samples.map((s) => ({
             sampleIndex: s.sampleIndex,
-            isoTemplate: s.isoTemplate,
+            isoTemplate: s.isoTemplate || '',
             quality: s.quality,
-            bitmapData: s.bitmapData || '',
+            bitmapData: '',
             label: s.label || '',
           }))
-        : existingFp.finger2?.isoTemplate
+        : (existingFp.finger2 as any)?.enrolled || existingFp.finger2?.isoTemplate
         ? [{
             sampleIndex: 1,
-            isoTemplate: existingFp.finger2.isoTemplate,
-            quality: existingFp.finger2.quality || 80,
-            bitmapData: existingFp.finger2.bitmapData || '',
+            isoTemplate: existingFp.finger2?.isoTemplate || '',
+            quality: existingFp.finger2?.quality || 80,
+            bitmapData: '',
             label: 'Flat Touch',
           }]
         : [];
 
+      const f1Persisted = Boolean((existingFp.finger1 as any)?.enrolled || existingFp.finger1?.isoTemplate || f1Samples.length > 0);
+      const f2Persisted = Boolean((existingFp.finger2 as any)?.enrolled || existingFp.finger2?.isoTemplate || f2Samples.length > 0);
+
       setEditFinger1({
         fingerName: existingFp.finger1?.fingerName || 'Primary Touch',
         isoTemplate: existingFp.finger1?.isoTemplate || '',
-        bitmapData: existingFp.finger1?.bitmapData || '',
+        isPersistedOnServer: f1Persisted,
+        bitmapData: '',
         quality: existingFp.finger1?.quality || 0,
         samples: f1Samples,
       });
       setEditFinger2({
         fingerName: existingFp.finger2?.fingerName || 'Backup Touch',
         isoTemplate: existingFp.finger2?.isoTemplate || '',
-        bitmapData: existingFp.finger2?.bitmapData || '',
+        isPersistedOnServer: f2Persisted,
+        bitmapData: '',
         quality: existingFp.finger2?.quality || 0,
         samples: f2Samples,
       });
@@ -1614,7 +1454,6 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     executeFingerScan({
       currentFinger: editFinger1,
       otherFinger: editFinger2,
-      otherLabel: 'Backup Touch',
       excludeEmpId: editingOriginalId || undefined,
       setFinger: setEditFinger1,
       setScanning: setEditIsScanningFp1,
@@ -1636,7 +1475,6 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     executeFingerScan({
       currentFinger: editFinger2,
       otherFinger: editFinger1,
-      otherLabel: 'Primary Touch',
       excludeEmpId: editingOriginalId || undefined,
       setFinger: setEditFinger2,
       setScanning: setEditIsScanningFp2,
@@ -1685,53 +1523,15 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         }
       }
 
-      // Check collision between finger1 and finger2 via real biometric matcher
-      if (
-        editFinger1.isoTemplate &&
-        editFinger2.isoTemplate &&
-        (await checkMatchesFinger(
-          editFinger2.isoTemplate,
-          editFinger1.isoTemplate,
-          editFinger1.samples,
-          capturedSensorMeta.adapterType
-        ))
-      ) {
-        soundEngine.playWarningBuzzer();
-        setEditErrorMessage('Primary and Backup Touch cannot be the same. Please scan two different touches.');
-        return;
-      }
-
-      // Check duplicate touch across other employees
-      if (editFinger1.isoTemplate) {
-        const dup1 = await biometricService.checkDuplicate(
-          editFinger1.isoTemplate,
-          editingOriginalId,
-          canteenService.getFingerprints()
-        );
-        if (dup1.isDuplicate) {
-          soundEngine.playWarningBuzzer();
-          setEditErrorMessage(`Primary Touch is already registered to ${dup1.matchedName} (${dup1.matchedId})!`);
-          return;
-        }
-      }
-      if (editFinger2.isoTemplate) {
-        const dup2 = await biometricService.checkDuplicate(
-          editFinger2.isoTemplate,
-          editingOriginalId,
-          canteenService.getFingerprints()
-        );
-        if (dup2.isDuplicate) {
-          soundEngine.playWarningBuzzer();
-          setEditErrorMessage(`Backup Touch is already registered to ${dup2.matchedName} (${dup2.matchedId})!`);
-          return;
-        }
-      }
-
       const hasFace = Boolean(
         (editingEmployee.face_descriptor && editingEmployee.face_descriptor.length === 128) ||
         (editingEmployee.embedding && editingEmployee.embedding.length === 128)
       );
-      const hasFp = Boolean(editFinger1.isoTemplate || editFinger2.isoTemplate);
+      const f1HasNew = Boolean(editFinger1.enrolledCaptureId || editFinger1.isoTemplate);
+      const f2HasNew = Boolean(editFinger2.enrolledCaptureId || editFinger2.isoTemplate);
+      const hasFp = Boolean(
+        editFinger1.isPersistedOnServer || editFinger2.isPersistedOnServer || f1HasNew || f2HasNew
+      );
 
       if (!hasFace && !hasFp) {
         soundEngine.playWarningBuzzer();
@@ -1748,16 +1548,15 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         : '';
 
       const activeFaceDesc = editingEmployee.face_descriptor || editingEmployee.embedding || null;
-      const updatedPhoto =
-        hasFace
-          ? editingEmployee.photo || ''
-          : editFinger1.bitmapData || editFinger2.bitmapData || '';
+      const updatedPhoto = hasFace ? editingEmployee.photo || '' : '';
 
       await canteenService.updateEmployee(editingOriginalId, {
         id: cleanId,
         name: cleanName,
         dept: editingEmployee.dept,
         role,
+        mealEligible: editingEmployee.mealEligible !== false,
+        registrationStatus: hasFp ? 'REGISTERED' : 'PENDING',
         photo: updatedPhoto,
         face_descriptor: activeFaceDesc,
         embedding: activeFaceDesc,
@@ -1767,45 +1566,56 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       });
 
       if (hasFp) {
-        if (cleanId !== editingOriginalId.toUpperCase()) {
-          try {
-            await canteenService.deleteFingerprint(editingOriginalId);
-          } catch (e) {
-            console.warn('Old fingerprint cleanup warning:', e);
+        const idRenamed = cleanId !== editingOriginalId.toUpperCase();
+        if (f1HasNew || f2HasNew || idRenamed) {
+          await canteenService.saveFingerprint({
+            employeeId: cleanId,
+            previousEmployeeId: editingOriginalId,
+            employeeName: cleanName,
+            dept: editingEmployee.dept,
+            mealEligible: editingEmployee.mealEligible !== false,
+            sensorMake: capturedSensorMeta.make,
+            deviceModel: capturedSensorMeta.model,
+            sensorSerialNo: capturedSensorMeta.serialNo,
+            adapterType: capturedSensorMeta.adapterType,
+            templateFormat: capturedSensorMeta.templateFormat,
+            imageWidth: capturedSensorMeta.width,
+            imageHeight: capturedSensorMeta.height,
+            biometricVersion: 'v3-encrypted',
+            finger1: {
+              fingerName: editFinger1.fingerName,
+              keepExisting: Boolean(editFinger1.isPersistedOnServer && !f1HasNew),
+              enrolledCaptureId: editFinger1.enrolledCaptureId || '',
+              captureId: editFinger1.enrolledCaptureId || '',
+              template: '',
+              isoTemplate: editFinger1.enrolledCaptureId || editFinger1.isoTemplate || '',
+              templateFormat: capturedSensorMeta.templateFormat,
+              bitmapData: '',
+              quality: editFinger1.quality || 0,
+              samples: (editFinger1.samples || []).map((s) => ({ ...s, bitmapData: '' })),
+            },
+            finger2: {
+              fingerName: editFinger2.fingerName,
+              keepExisting: Boolean(editFinger2.isPersistedOnServer && !f2HasNew),
+              enrolledCaptureId: editFinger2.enrolledCaptureId || '',
+              captureId: editFinger2.enrolledCaptureId || '',
+              template: '',
+              isoTemplate: editFinger2.enrolledCaptureId || editFinger2.isoTemplate || '',
+              templateFormat: capturedSensorMeta.templateFormat,
+              bitmapData: '',
+              quality: editFinger2.quality || 0,
+              samples: (editFinger2.samples || []).map((s) => ({ ...s, bitmapData: '' })),
+            },
+          } as any);
+
+          if (idRenamed) {
+            try {
+              await canteenService.deleteFingerprint(editingOriginalId);
+            } catch (e) {
+              console.warn('Old fingerprint cleanup warning:', e);
+            }
           }
         }
-
-        await canteenService.saveFingerprint({
-          employeeId: cleanId,
-          employeeName: cleanName,
-          dept: editingEmployee.dept,
-          sensorMake: capturedSensorMeta.make,
-          deviceModel: capturedSensorMeta.model,
-          sensorSerialNo: capturedSensorMeta.serialNo,
-          adapterType: capturedSensorMeta.adapterType,
-          templateFormat: capturedSensorMeta.templateFormat,
-          imageWidth: capturedSensorMeta.width,
-          imageHeight: capturedSensorMeta.height,
-          biometricVersion: 'v2-universal',
-          finger1: {
-            fingerName: editFinger1.fingerName,
-            template: editFinger1.isoTemplate || '',
-            isoTemplate: editFinger1.isoTemplate || '',
-            templateFormat: capturedSensorMeta.templateFormat,
-            bitmapData: editFinger1.bitmapData || '',
-            quality: editFinger1.quality || 0,
-            samples: editFinger1.samples || [],
-          },
-          finger2: {
-            fingerName: editFinger2.fingerName,
-            template: editFinger2.isoTemplate || '',
-            isoTemplate: editFinger2.isoTemplate || '',
-            templateFormat: capturedSensorMeta.templateFormat,
-            bitmapData: editFinger2.bitmapData || '',
-            quality: editFinger2.quality || 0,
-            samples: editFinger2.samples || [],
-          },
-        });
       } else {
         try {
           await canteenService.deleteFingerprint(editingOriginalId);
@@ -2267,7 +2077,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                               {hasFpBiometric && (
                                 <span className="inline-flex items-center gap-1 text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
                                   <FingerprintIcon className="w-2.5 h-2.5" />
-                                  <span>{emp.fingerprintSensor || 'Touch'}</span>
+                                  <span>Touch ID</span>
                                 </span>
                               )}
                             </div>
@@ -2589,14 +2399,40 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
               </div>
 
               <div className="flex items-center space-x-2">
+                <span
+                  className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-bold border ${
+                    hwPhase === 'initializing'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : hwStatus.connected
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-50 text-rose-700 border-rose-200'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      hwPhase === 'initializing'
+                        ? 'bg-amber-500 animate-pulse'
+                        : hwStatus.connected
+                        ? 'bg-emerald-500 animate-pulse'
+                        : 'bg-rose-500'
+                    }`}
+                  />
+                  <span>
+                    {hwPhase === 'initializing'
+                      ? 'Initializing'
+                      : hwStatus.connected
+                      ? 'Sensor Connected'
+                      : 'Sensor Disconnected'}
+                  </span>
+                </span>
                 <button
                   type="button"
-                  onClick={checkSensorInAdmin}
-                  title="Click to re-scan connected biometric hardware"
-                  className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 font-mono text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                  disabled={hwBusy}
+                  onClick={handleConnectScanner}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  <Usb className={`w-3.5 h-3.5 ${sensorInfo.isConnected ? 'text-emerald-600 animate-pulse' : 'text-amber-500'}`} />
-                  <span>{sensorInfo.isConnected ? `${sensorInfo.make} ${sensorInfo.model}` : 'Sensor Offline'}</span>
+                  <PlugZap className="w-3.5 h-3.5" />
+                  <span>Connect Sensor</span>
                 </button>
                 <span className="text-xs font-mono font-black px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200">
                   {formData.id}
@@ -2697,6 +2533,26 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                       </select>
                     </div>
                   </div>
+
+                  {/* Meal Eligibility Selection */}
+                  <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={formData.mealEligible}
+                        onChange={(e) => setFormData({ ...formData, mealEligible: e.target.checked })}
+                        className="w-4 h-4 rounded accent-emerald-600"
+                      />
+                      <span>Meal Eligible (Approve Subsidized Canteen Meals)</span>
+                    </label>
+                    <span className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full border ${
+                      formData.mealEligible
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                    }`}>
+                      {formData.mealEligible ? 'Eligible for Meals' : 'Meal Restricted'}
+                    </span>
+                  </div>
                 </div>
 
                 {/* 2. Dual-Mode Biometric Enrollment (Face ID and/or Fingerprint) */}
@@ -2745,6 +2601,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                       onScan={handleScanFinger1}
                       onReset={handleResetFinger1}
                       isScanning={isScanningFp1}
+                      isDeviceConnected={hwStatus.connected}
                       themeColor="emerald"
                       fingerOptions={FINGER_OPTIONS}
                     />
@@ -2757,6 +2614,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                       onScan={handleScanFinger2}
                       onReset={handleResetFinger2}
                       isScanning={isScanningFp2}
+                      isDeviceConnected={hwStatus.connected}
                       themeColor="blue"
                       fingerOptions={FINGER_OPTIONS}
                     />
@@ -2864,14 +2722,40 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
               </div>
 
               <div className="flex items-center space-x-2">
+                <span
+                  className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-bold border ${
+                    hwPhase === 'initializing'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : hwStatus.connected
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-50 text-rose-700 border-rose-200'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      hwPhase === 'initializing'
+                        ? 'bg-amber-500 animate-pulse'
+                        : hwStatus.connected
+                        ? 'bg-emerald-500 animate-pulse'
+                        : 'bg-rose-500'
+                    }`}
+                  />
+                  <span>
+                    {hwPhase === 'initializing'
+                      ? 'Initializing'
+                      : hwStatus.connected
+                      ? 'Sensor Connected'
+                      : 'Sensor Disconnected'}
+                  </span>
+                </span>
                 <button
                   type="button"
-                  onClick={checkSensorInAdmin}
-                  title="Click to re-scan connected biometric hardware"
-                  className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 font-mono text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+                  disabled={hwBusy}
+                  onClick={handleConnectScanner}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  <Usb className={`w-3.5 h-3.5 ${sensorInfo.isConnected ? 'text-emerald-600 animate-pulse' : 'text-amber-500'}`} />
-                  <span>{sensorInfo.isConnected ? `${sensorInfo.make} ${sensorInfo.model}` : 'Sensor Offline'}</span>
+                  <PlugZap className="w-3.5 h-3.5" />
+                  <span>Connect Sensor</span>
                 </button>
                 <span className="text-xs font-mono font-black px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200">
                   {editingEmployee.id}
@@ -2961,6 +2845,26 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                       </select>
                     </div>
                   </div>
+
+                  {/* Meal Eligibility Selection */}
+                  <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editingEmployee.mealEligible !== false}
+                        onChange={(e) => setEditingEmployee({ ...editingEmployee, mealEligible: e.target.checked })}
+                        className="w-4 h-4 rounded accent-indigo-600"
+                      />
+                      <span>Meal Eligible (Approve Subsidized Canteen Meals)</span>
+                    </label>
+                    <span className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full border ${
+                      editingEmployee.mealEligible !== false
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                    }`}>
+                      {editingEmployee.mealEligible !== false ? 'Eligible for Meals' : 'Meal Restricted'}
+                    </span>
+                  </div>
                 </div>
 
                 {/* 2. Dual-Mode Biometric Update Section */}
@@ -3023,6 +2927,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                       onScan={handleEditScanFinger1}
                       onReset={handleEditResetFinger1}
                       isScanning={editIsScanningFp1}
+                      isDeviceConnected={hwStatus.connected}
                       themeColor="emerald"
                       fingerOptions={FINGER_OPTIONS}
                     />
@@ -3035,6 +2940,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                       onScan={handleEditScanFinger2}
                       onReset={handleEditResetFinger2}
                       isScanning={editIsScanningFp2}
+                      isDeviceConnected={hwStatus.connected}
                       themeColor="blue"
                       fingerOptions={FINGER_OPTIONS}
                     />

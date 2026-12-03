@@ -272,7 +272,8 @@ class CanteenService {
 
   private saveEmployeesLocal() {
     try {
-      localStorage.setItem(STORAGE_EMPLOYEES_KEY, JSON.stringify(this.employees));
+      const sanitized = this.employees.map(({ fingerprints: _fp, ...rest }) => rest);
+      localStorage.setItem(STORAGE_EMPLOYEES_KEY, JSON.stringify(sanitized));
     } catch (e) {
       console.warn('Failed saving employees to localStorage:', e);
     }
@@ -382,7 +383,7 @@ class CanteenService {
         this.saveFeedbacksLocal();
       }
 
-      // 7. Fetch remote fingerprints (Mantra MFS100) & attach to employees
+      // 7. Fetch sanitized fingerprint enrollment status (no templates returned) & attach to employees
       const remoteFps = await apiClient.getFingerprints();
       if (Array.isArray(remoteFps)) {
         this.fingerprints = remoteFps;
@@ -396,8 +397,11 @@ class CanteenService {
           if (matchedFp) {
             emp.fingerprints = matchedFp;
             emp.hasFingerprint = true;
+            emp.registrationStatus = 'REGISTERED';
+            emp.fingerprintTemplateReference = emp.fingerprintTemplateReference || matchedFp.id;
           } else {
             emp.hasFingerprint = false;
+            emp.registrationStatus = emp.registrationStatus || 'PENDING';
           }
         });
       }
@@ -424,6 +428,8 @@ class CanteenService {
     if (emp) {
       emp.fingerprints = saved;
       emp.hasFingerprint = true;
+      emp.registrationStatus = 'REGISTERED';
+      emp.fingerprintTemplateReference = saved.id || emp.fingerprintTemplateReference;
     }
     return saved;
   }
@@ -436,6 +442,8 @@ class CanteenService {
     if (emp) {
       emp.fingerprints = null;
       emp.hasFingerprint = false;
+      emp.registrationStatus = 'PENDING';
+      emp.fingerprintTemplateReference = '';
     }
   }
 

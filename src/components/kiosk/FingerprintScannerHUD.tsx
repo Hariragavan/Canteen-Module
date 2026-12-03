@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import type { Employee, FingerprintRecord } from '../../types';
-import { biometricService } from '../../services/biometricService';
+import type { Employee, FingerprintHardwareStatus, FingerprintRecord, MealSlotName } from '../../types';
+import { apiClient } from '../../services/apiClient';
 import { soundEngine } from '../../services/soundEngine';
 import { canteenService } from '../../services/canteenService';
 import {
@@ -9,386 +9,423 @@ import {
   AlertCircle,
   ShieldCheck,
   Power,
+  PlugZap,
 } from 'lucide-react';
 
 interface FingerprintScannerHUDProps {
   employees: Employee[];
   fingerprints: FingerprintRecord[];
+  activeMealSlot?: MealSlotName;
   onUserIdentified: (employee: Employee, fingerName: string) => void;
   onError?: (message: string) => void;
 }
 
-type HUDScanState = 'OFF' | 'READY' | 'TRY_AGAIN' | 'SUCCESS';
+type HUDScanState = 'INITIALIZING' | 'DISCONNECTED' | 'CONNECTED' | 'SCANNING' | 'TRY_AGAIN' | 'SUCCESS';
 
 export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
   employees,
-  fingerprints,
+  activeMealSlot = 'Lunch',
   onUserIdentified,
   onError,
 }) => {
-  // Scanning is active for 20 seconds when opened, then turns OFF
-  const [isScanningActive, setIsScanningActive] = useState<boolean>(true);
-  const [scanState, setScanState] = useState<HUDScanState>('READY');
-  const [statusMessage, setStatusMessage] = useState<string>('Place your finger');
-  const [isDeviceOnline, setIsDeviceOnline] = useState<boolean>(false);
+  const [hwStatus, setHwStatus] = useState<FingerprintHardwareStatus>({
+    connected: false,
+    deviceName: '',
+    serialNumber: '',
+    firmwareVersion: '',
+    sdkInitialized: false,
+    sensorCount: 0,
+  });
+  const [scanState, setScanState] = useState<HUDScanState>('INITIALIZING');
+  const [statusMessage, setStatusMessage] = useState<string>('Initializing...');
+  const [detailError, setDetailError] = useState<string>('');
   const [qualityScore, setQualityScore] = useState<number | null>(null);
+  const [realCaptureBitmap, setRealCaptureBitmap] = useState<string>('');
 
   const isBusyRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
-  const activeTimerRef = useRef<any>(null);
-  const isScanningActiveRef = useRef<boolean>(true);
-  const timeLeftRef = useRef<number>(20);
-
   const employeesRef = useRef(employees);
   employeesRef.current = employees;
-  const fingerprintsRef = useRef(fingerprints);
-  fingerprintsRef.current = fingerprints;
+  const activeMealSlotRef = useRef<MealSlotName>(activeMealSlot);
+  activeMealSlotRef.current = activeMealSlot;
 
   const onUserIdentifiedRef = useRef(onUserIdentified);
   onUserIdentifiedRef.current = onUserIdentified;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
 
-  // 1. 20-second active window countdown
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isScanningActive) {
-      if (activeTimerRef.current) clearInterval(activeTimerRef.current);
-      return;
+  const checkHardwareStatus = useCallback(async (showInit = false) => {
+    if (showInit && isMountedRef.current) {
+      setScanState('INITIALIZING');
+      setStatusMessage('Initializing...');
+      setDetailError('');
     }
-
-    activeTimerRef.current = setInterval(() => {
-      const next = timeLeftRef.current - 1;
-      timeLeftRef.current = next;
-      if (next <= 0) {
-        // 20 seconds elapsed: turn off scanning smoothly
-        timeLeftRef.current = 0;
-        setIsScanningActive(false);
-        isScanningActiveRef.current = false;
-        setScanState('OFF');
-        setStatusMessage('Turn on scanning');
-        setQualityScore(null);
-      }
-    }, 1000);
-
-    return () => {
-      if (activeTimerRef.current) clearInterval(activeTimerRef.current);
-    };
-  }, [isScanningActive]);
-
-  // 2. Universal Hardware Capture & Identification Routine (ZKTeco Live20M / RD / SDK)
-  const runCaptureCycle = useCallback(async () => {
-    if (isBusyRef.current || !isMountedRef.current || !isScanningActiveRef.current) return;
-    isBusyRef.current = true;
-
     try {
-      const activeDev = await biometricService.checkDevice(true);
-      if (!isMountedRef.current) {
-        isBusyRef.current = false;
-        return;
-      }
-      setIsDeviceOnline(Boolean(activeDev.isConnected));
-
-      // 10-second capture window on active biometric hardware
-      const captureTimeout = Math.min(10, Math.max(5, timeLeftRef.current));
-      const captureResult = await biometricService.captureFingerprint(30, captureTimeout);
-
-      if (!isMountedRef.current) {
-        isBusyRef.current = false;
-        return;
-      }
-
-      if (captureResult.success) {
-        setIsDeviceOnline(true);
-      } else if (
-        captureResult.errorCode === -10 ||
-        /not detected|not found|disconnected/i.test(captureResult.errorDescription || '')
-      ) {
-        setIsDeviceOnline(false);
-      }
-
-      // Condition: No finger touched / timed out / cancelled
-      // KEEP UI STEADY - Give 1 second hardware cooldown before next listen so sensor light resets
-      if (!captureResult.success || !captureResult.template) {
-        isBusyRef.current = false;
-
-        // If the 20-second window elapsed, turn off
-        if (timeLeftRef.current <= 1 || !isScanningActiveRef.current) {
-          setIsScanningActive(false);
-          isScanningActiveRef.current = false;
-          setScanState('OFF');
-          setStatusMessage('Turn on scanning');
-          setQualityScore(null);
-          return;
+      const st = await apiClient.getFingerprintStatus();
+      if (!isMountedRef.current) return st;
+      setHwStatus(st);
+      if (st.connected && st.sdkInitialized) {
+        if (!isBusyRef.current) {
+          setScanState((prev) => (prev === 'SUCCESS' || prev === 'TRY_AGAIN' ? prev : 'CONNECTED'));
+          setStatusMessage((prev) => (prev === 'Initializing...' || prev === 'Sensor Disconnected' ? 'Place your finger' : prev));
+          setDetailError('');
         }
-
-        // Window still running: wait 1000ms cooldown so USB/UART driver releases before next capture
-        setTimeout(() => {
-          if (isMountedRef.current && isScanningActiveRef.current && timeLeftRef.current > 1) {
-            runCaptureCycle();
-          }
-        }, 1000);
-        return;
+      } else {
+        setScanState('DISCONNECTED');
+        setStatusMessage('Sensor Disconnected');
+        setDetailError('');
       }
-
-      // Hardware physically received a touch!
-      const q = captureResult.quality || 0;
-      setQualityScore(q);
-
-      // Live Finger Detection check for modules like ZKTeco Live20M
-      if (captureResult.livenessPassed === false) {
-        setScanState('TRY_AGAIN');
-        setStatusMessage('Try again');
-        soundEngine.playWarningBuzzer();
-        if (onErrorRef.current) onErrorRef.current('Liveness verification failed. Place live finger.');
-        isBusyRef.current = false;
-        return;
-      }
-
-      // Condition 1: Low quality (< 30%) on physical touch -> Show "Try again"
-      if (q > 0 && q < 30) {
-        setScanState('TRY_AGAIN');
-        setStatusMessage('Try again');
-        setQualityScore(q);
-        soundEngine.playWarningBuzzer();
-        if (onErrorRef.current) onErrorRef.current(`Quality too low (${q}%). Try again.`);
-        isBusyRef.current = false;
-        return;
-      }
-
-      // Condition 2: True Biometric match against enrolled workers
-      const currentFingerprints =
-        fingerprintsRef.current && fingerprintsRef.current.length > 0
-          ? fingerprintsRef.current
-          : canteenService.getFingerprints();
-      const currentEmployees =
-        employeesRef.current && employeesRef.current.length > 0
-          ? employeesRef.current
-          : canteenService.getEmployees();
-
-      const matchResult = await biometricService.identifyEmployee(
-        captureResult.template,
-        currentFingerprints,
-        captureResult.adapterType
-      );
-
-      if (matchResult.matchedRecord) {
-        const matchedEmp = currentEmployees.find(
-          (e) =>
-            String(e.id).trim().toUpperCase() ===
-            String(matchResult.matchedRecord?.employeeId).trim().toUpperCase()
-        );
-
-        if (matchedEmp) {
-          setScanState('SUCCESS');
-          soundEngine.playVerificationChime();
-          const fingerLabel = matchResult.matchedFinger || 'Touch ID';
-          setStatusMessage(`Verified: ${matchedEmp.name}`);
-          setQualityScore(q);
-
-          setTimeout(() => {
-            if (isMountedRef.current) {
-              onUserIdentifiedRef.current(matchedEmp, fingerLabel);
-              isBusyRef.current = false;
-            }
-          }, 650);
-          return;
-        }
-      }
-
-      // Condition 3: Success received from hardware, but touch is NOT matched to any enrolled person
-      setScanState('TRY_AGAIN');
-      setStatusMessage('Try again');
-      setQualityScore(q);
-      soundEngine.playWarningBuzzer();
-      if (onErrorRef.current) onErrorRef.current('Try again');
-      isBusyRef.current = false;
+      return st;
     } catch {
-      if (!isMountedRef.current) return;
-      isBusyRef.current = false;
-      setIsDeviceOnline(false);
-
-      if (timeLeftRef.current <= 1 || !isScanningActiveRef.current) {
-        setIsScanningActive(false);
-        isScanningActiveRef.current = false;
-        setScanState('OFF');
-        setStatusMessage('Turn on scanning');
-        setQualityScore(null);
-        return;
-      }
-
-      setTimeout(() => {
-        if (isMountedRef.current && isScanningActiveRef.current && timeLeftRef.current > 1) {
-          runCaptureCycle();
-        }
-      }, 1000);
+      if (!isMountedRef.current) return null;
+      setScanState('DISCONNECTED');
+      setStatusMessage('Sensor Disconnected');
+      setDetailError('');
+      return null;
     }
   }, []);
 
-  // 3. Check device status and start scanning on initial mount after sensor settles
-  useEffect(() => {
-    biometricService
-      .checkDevice(true)
-      .then((dev) => {
-        if (isMountedRef.current) setIsDeviceOnline(Boolean(dev.isConnected));
-      })
-      .catch(() => {
-        if (isMountedRef.current) setIsDeviceOnline(false);
-      });
-
-    const initTimer = setTimeout(() => {
-      runCaptureCycle();
-    }, 500);
-
-    // Keep Online/Offline status updated when idle
-    const statusPoll = setInterval(() => {
-      if (!isBusyRef.current && isMountedRef.current) {
-        biometricService
-          .checkDevice(true)
-          .then((dev) => {
-            if (isMountedRef.current) setIsDeviceOnline(Boolean(dev.isConnected));
-          })
-          .catch(() => {
-            if (isMountedRef.current) setIsDeviceOnline(false);
-          });
-      }
-    }, 5000);
-
-    return () => {
-      clearTimeout(initTimer);
-      clearInterval(statusPoll);
-    };
-  }, [runCaptureCycle]);
-
-  // 4. Tap the whole scanning area to activate scanning
-  const handleTapScanning = () => {
-    timeLeftRef.current = 20;
-    setIsScanningActive(true);
-    isScanningActiveRef.current = true;
-    setQualityScore(null);
-    setScanState('READY');
-    setStatusMessage('Place your finger');
+  const handleConnectScanner = async (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setScanState('INITIALIZING');
+    setStatusMessage('Initializing...');
+    setDetailError('');
     soundEngine.playSelectSound();
 
-    // If sensor was already in capture, give it 300ms to settle then start clean capture
-    if (!isBusyRef.current) {
-      setTimeout(() => {
-        runCaptureCycle();
-      }, 200);
+    const res = await apiClient.connectFingerprintScanner(0);
+    if (!isMountedRef.current) return;
+    setHwStatus(res);
+
+    if (res.connected && res.sdkInitialized) {
+      setScanState('CONNECTED');
+      setStatusMessage('Place your finger');
+      setDetailError('');
+    } else {
+      soundEngine.playWarningBuzzer();
+      setScanState('DISCONNECTED');
+      setStatusMessage('Sensor Disconnected');
+      setDetailError(res.errorMessage || '');
+      if (onErrorRef.current) onErrorRef.current(res.errorMessage || 'Sensor Disconnected');
     }
   };
 
+  const runLiveScan = useCallback(async (isAutoLoop = false) => {
+    if (isBusyRef.current || !isMountedRef.current) return;
+    isBusyRef.current = true;
+
+    if (!isAutoLoop) {
+      setRealCaptureBitmap('');
+      setQualityScore(null);
+      setDetailError('');
+      setScanState('SCANNING');
+      setStatusMessage('Place your finger');
+      soundEngine.playScannerBeep();
+    }
+
+    try {
+      const st = await apiClient.getFingerprintStatus();
+      if (!isMountedRef.current) return;
+      setHwStatus(st);
+
+      if (!st.connected || !st.sdkInitialized) {
+        setScanState('DISCONNECTED');
+        setStatusMessage('Sensor Disconnected');
+        setDetailError('');
+        if (!isAutoLoop) {
+          soundEngine.playWarningBuzzer();
+          if (onErrorRef.current) onErrorRef.current('Sensor Disconnected');
+        }
+        return;
+      }
+
+      const cap = await apiClient.captureFingerprintSample(isAutoLoop ? 6000 : 10000, 45);
+      if (!isMountedRef.current) return;
+
+      if (!cap.success || !cap.captureId) {
+        const isConnLoss = cap.errorCode === -10 || cap.errorCode === -23 || cap.errorCode === -3 || cap.connected === false;
+        if (isConnLoss) {
+          setHwStatus((prev) => ({ ...prev, connected: false, sdkInitialized: false }));
+          setScanState('DISCONNECTED');
+          setStatusMessage('Sensor Disconnected');
+          setDetailError('');
+          if (!isAutoLoop) soundEngine.playWarningBuzzer();
+          return;
+        }
+
+        // Silent idle timeout during automatic standby wait (-28 / -18 cancelled)
+        if ((cap.errorCode === -28 || cap.errorCode === -18) && isAutoLoop) {
+          setScanState('CONNECTED');
+          setStatusMessage('Place your finger');
+          setDetailError('');
+          return;
+        }
+
+        setScanState('TRY_AGAIN');
+        setStatusMessage('Try again');
+        setDetailError(cap.errorMessage || '');
+        if (cap.quality) setQualityScore(cap.quality);
+        soundEngine.playWarningBuzzer();
+        if (onErrorRef.current) onErrorRef.current(cap.errorMessage || 'Capture failed');
+        setTimeout(() => {
+          if (isMountedRef.current) {
+            setScanState('CONNECTED');
+            setStatusMessage('Place your finger');
+            setDetailError('');
+            setQualityScore(null);
+            setRealCaptureBitmap('');
+          }
+        }, 2200);
+        return;
+      }
+
+      setScanState('SCANNING');
+      if (cap.bitmapData) {
+        setRealCaptureBitmap(cap.bitmapData);
+      }
+      if (cap.quality) {
+        setQualityScore(cap.quality);
+      }
+
+      const scanRes = await apiClient.scanMealWithFingerprint({
+        mealType: activeMealSlotRef.current,
+        captureId: cap.captureId,
+        autoCreateOrder: false,
+      });
+      if (!isMountedRef.current) return;
+
+      if (scanRes.status === 'DISCONNECTED') {
+        setScanState('DISCONNECTED');
+        setStatusMessage('Sensor Disconnected');
+        setDetailError('');
+        soundEngine.playWarningBuzzer();
+        if (onErrorRef.current) onErrorRef.current('Sensor Disconnected');
+        return;
+      }
+
+      if (scanRes.status === 'NOT_RECOGNIZED') {
+        setScanState('TRY_AGAIN');
+        setStatusMessage('Fingerprint Not Recognized');
+        setDetailError('');
+        soundEngine.playWarningBuzzer();
+        if (onErrorRef.current) onErrorRef.current('Fingerprint Not Recognized');
+        setTimeout(() => {
+          if (isMountedRef.current) {
+            setScanState('CONNECTED');
+            setStatusMessage('Place your finger');
+            setRealCaptureBitmap('');
+            setQualityScore(null);
+          }
+        }, 2200);
+        return;
+      }
+
+      if (scanRes.status === 'ALREADY_COLLECTED') {
+        setScanState('TRY_AGAIN');
+        setStatusMessage('Meal Already Collected');
+        setDetailError(
+          scanRes.employee
+            ? `${scanRes.employee.name} (${scanRes.employee.id})`
+            : ''
+        );
+        soundEngine.playWarningBuzzer();
+        if (onErrorRef.current) onErrorRef.current('Meal Already Collected');
+        setTimeout(() => {
+          if (isMountedRef.current) {
+            setScanState('CONNECTED');
+            setStatusMessage('Place your finger');
+            setDetailError('');
+            setRealCaptureBitmap('');
+            setQualityScore(null);
+          }
+        }, 2500);
+        return;
+      }
+
+      if (scanRes.status === 'NOT_ELIGIBLE') {
+        setScanState('TRY_AGAIN');
+        setStatusMessage('Meal Not Eligible');
+        setDetailError(scanRes.message || '');
+        soundEngine.playWarningBuzzer();
+        if (onErrorRef.current) onErrorRef.current(scanRes.message || 'Employee is not eligible for meals');
+        setTimeout(() => {
+          if (isMountedRef.current) {
+            setScanState('CONNECTED');
+            setStatusMessage('Place your finger');
+            setDetailError('');
+            setRealCaptureBitmap('');
+            setQualityScore(null);
+          }
+        }, 2500);
+        return;
+      }
+
+      if (scanRes.verified && scanRes.employee) {
+        const currentEmployees =
+          employeesRef.current && employeesRef.current.length > 0
+            ? employeesRef.current
+            : canteenService.getEmployees();
+        const fullEmp =
+          currentEmployees.find(
+            (emp) => String(emp.id).trim().toUpperCase() === String(scanRes.employee?.id).trim().toUpperCase()
+          ) || (scanRes.employee as Employee);
+
+        setScanState('SUCCESS');
+        setStatusMessage(`Verified: ${fullEmp.name}`);
+        setDetailError('');
+        soundEngine.playVerificationChime();
+
+        setTimeout(() => {
+          if (isMountedRef.current) {
+            onUserIdentifiedRef.current(fullEmp, 'Fingerprint');
+          }
+        }, 450);
+      }
+    } finally {
+      isBusyRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    checkHardwareStatus(true);
+
+    const poll = setInterval(() => {
+      if (!isBusyRef.current && isMountedRef.current) {
+        checkHardwareStatus(false);
+      }
+    }, 6000);
+
+    return () => {
+      isMountedRef.current = false;
+      clearInterval(poll);
+      apiClient.cancelFingerprintCapture();
+    };
+  }, [checkHardwareStatus]);
+
+  // Continuous kiosk finger-listen loop whenever connected and ready
+  useEffect(() => {
+    if (!hwStatus.connected || !hwStatus.sdkInitialized) return;
+    let active = true;
+
+    const loop = async () => {
+      while (active && isMountedRef.current) {
+        if (!isBusyRef.current && scanState === 'CONNECTED') {
+          await runLiveScan(true);
+        }
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    };
+
+    loop();
+    return () => {
+      active = false;
+    };
+  }, [hwStatus.connected, hwStatus.sdkInitialized, scanState, runLiveScan]);
+
+  const statusBadge =
+    scanState === 'SCANNING'
+      ? { label: 'Fingerprint Scanning', cls: 'bg-blue-50 text-blue-800 border-blue-300', dot: 'bg-blue-600 animate-pulse' }
+      : scanState === 'INITIALIZING'
+      ? { label: 'Initializing', cls: 'bg-amber-50 text-amber-800 border-amber-300', dot: 'bg-amber-500 animate-pulse' }
+      : hwStatus.connected && hwStatus.sdkInitialized
+      ? { label: 'Sensor Connected', cls: 'bg-emerald-50 text-emerald-800 border-emerald-300', dot: 'bg-emerald-500 animate-pulse' }
+      : { label: 'Sensor Disconnected', cls: 'bg-rose-50 text-rose-800 border-rose-300', dot: 'bg-rose-500' };
+
   return (
-    <div
-      onClick={handleTapScanning}
-      role="button"
-      tabIndex={0}
-      title="Tap to activate scanning"
-      className="w-full flex flex-col items-center justify-center p-4 sm:p-6 select-none cursor-pointer group transition-all duration-200 focus:outline-none"
-    >
-      {/* Central Circular Biometric Dock */}
-      <div className="relative flex flex-col items-center justify-center my-3">
+    <div className="w-full flex flex-col items-center justify-center p-3 sm:p-5 select-none space-y-3">
+      {/* Top Status Badge */}
+      <div className="w-full flex items-center justify-center">
+        <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${statusBadge.cls}`}>
+          <span className={`w-2 h-2 rounded-full ${statusBadge.dot}`} />
+          <span>{statusBadge.label}</span>
+        </span>
+      </div>
+
+      {/* Central Fingerprint Dock */}
+      <div
+        onClick={() => runLiveScan(false)}
+        role="button"
+        tabIndex={0}
+        className="relative flex flex-col items-center justify-center my-2 cursor-pointer group"
+      >
         <div
-          className={`relative w-48 h-48 sm:w-56 sm:h-56 rounded-full flex items-center justify-center transition-all duration-300 shadow-lg ${
-            scanState === 'OFF'
-              ? 'ring-4 ring-slate-300 bg-slate-100/90 text-slate-400 group-hover:ring-emerald-400/60 group-hover:scale-102'
+          className={`relative w-44 h-44 sm:w-52 sm:h-52 rounded-full flex items-center justify-center transition-all duration-200 shadow-lg overflow-hidden ${
+            scanState === 'DISCONNECTED'
+              ? 'ring-4 ring-rose-300 bg-rose-50/70 text-rose-500'
+              : scanState === 'INITIALIZING'
+              ? 'ring-4 ring-amber-300 bg-amber-50/70 text-amber-600'
+              : scanState === 'SCANNING'
+              ? 'ring-8 ring-blue-500/40 bg-blue-50 text-blue-600 shadow-blue-500/20'
               : scanState === 'TRY_AGAIN'
-              ? 'ring-8 ring-rose-400/50 bg-rose-50 shadow-rose-500/20 shadow-xl animate-shake'
+              ? 'ring-8 ring-rose-400/50 bg-rose-50 text-rose-600 animate-shake'
               : scanState === 'SUCCESS'
-              ? 'ring-8 ring-emerald-500 bg-emerald-100 shadow-emerald-500/30 shadow-2xl scale-105'
-              : 'ring-6 ring-emerald-400/40 bg-gradient-to-b from-white to-slate-50 group-hover:scale-102 shadow-emerald-500/10'
+              ? 'ring-8 ring-emerald-500 bg-emerald-100 text-emerald-700 shadow-emerald-500/30'
+              : 'ring-6 ring-emerald-400/50 bg-gradient-to-b from-white to-slate-50 text-emerald-600 group-hover:scale-102'
           }`}
         >
-          {/* Animated Scan Line (when ready and waiting for touch) */}
-          {scanState === 'READY' && (
-            <div className="absolute inset-0 rounded-full overflow-hidden pointer-events-none">
-              <div className="w-full h-1 bg-gradient-to-r from-transparent via-emerald-500 to-transparent animate-scanline" />
-            </div>
-          )}
-
-          {/* Central Icon */}
-          <div className="flex flex-col items-center justify-center">
-            {scanState === 'OFF' ? (
-              <div className="flex flex-col items-center gap-1.5 text-slate-400 group-hover:text-emerald-600 transition-colors">
-                <Power className="w-16 h-16 sm:w-20 sm:h-20 animate-pulse" />
-              </div>
-            ) : scanState === 'SUCCESS' ? (
-              <CheckCircle2 className="w-20 h-20 text-emerald-600 animate-in zoom-in-75 duration-200" />
-            ) : scanState === 'TRY_AGAIN' ? (
-              <AlertCircle className="w-20 h-20 text-rose-500 animate-in zoom-in-75 duration-200" />
-            ) : (
-              <FingerprintIcon
-                className="w-24 h-24 sm:w-28 sm:h-28 text-emerald-600 transition-transform duration-300 group-hover:scale-105"
-              />
-            )}
-          </div>
-        </div>
-
-        {/* Quality Percent Badge - Only show when a scan finishes */}
-        {qualityScore !== null && (scanState === 'SUCCESS' || scanState === 'TRY_AGAIN') && (
-          <div
-            className={`absolute -bottom-3 px-3 py-1 rounded-full border shadow-sm flex items-center gap-1.5 text-xs font-mono font-bold transition-all ${
-              scanState === 'SUCCESS'
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                : qualityScore < 30
-                ? 'bg-rose-50 text-rose-700 border-rose-300 animate-pulse'
-                : 'bg-amber-50 text-amber-800 border-amber-300'
-            }`}
-          >
-            <ShieldCheck
-              className={`w-3.5 h-3.5 ${
-                scanState === 'SUCCESS'
-                  ? 'text-emerald-600'
-                  : qualityScore < 30
-                  ? 'text-rose-600'
-                  : 'text-amber-600'
+          {realCaptureBitmap ? (
+            <img
+              src={realCaptureBitmap}
+              alt="Captured Fingerprint"
+              className="w-28 h-36 object-contain rounded-xl border border-slate-200 bg-white shadow-sm"
+            />
+          ) : scanState === 'DISCONNECTED' ? (
+            <Power className="w-16 h-16 text-rose-500" />
+          ) : scanState === 'SUCCESS' ? (
+            <CheckCircle2 className="w-20 h-20 text-emerald-600" />
+          ) : scanState === 'TRY_AGAIN' ? (
+            <AlertCircle className="w-20 h-20 text-rose-500" />
+          ) : (
+            <FingerprintIcon
+              className={`w-24 h-24 ${
+                scanState === 'SCANNING'
+                  ? 'text-blue-600'
+                  : scanState === 'INITIALIZING'
+                  ? 'text-amber-600'
+                  : 'text-emerald-600'
               }`}
             />
+          )}
+        </div>
+
+        {qualityScore !== null && (
+          <div className="absolute -bottom-2 px-3 py-0.5 rounded-full border shadow-sm flex items-center gap-1 text-xs font-mono font-bold bg-white text-slate-800 border-slate-200">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
             <span>Quality: {qualityScore}%</span>
           </div>
         )}
       </div>
 
-      {/* Dynamic Status Feedback */}
-      <div className="mt-5 text-center flex flex-col items-center">
+      {/* Primary Instruction / Status Text & Connect Sensor Button */}
+      <div className="text-center space-y-2.5 max-w-md flex flex-col items-center">
         <h3
-          className={`text-lg sm:text-xl font-bold transition-colors ${
-            scanState === 'OFF'
-              ? 'text-slate-600 group-hover:text-emerald-700'
-              : scanState === 'SUCCESS'
-              ? 'text-emerald-700 font-extrabold'
-              : scanState === 'TRY_AGAIN'
+          className={`text-base sm:text-lg font-extrabold ${
+            scanState === 'DISCONNECTED' || scanState === 'TRY_AGAIN'
               ? 'text-rose-600'
-              : 'text-slate-800'
+              : scanState === 'SCANNING'
+              ? 'text-blue-700'
+              : scanState === 'INITIALIZING'
+              ? 'text-amber-700'
+              : scanState === 'SUCCESS'
+              ? 'text-emerald-700'
+              : 'text-slate-900'
           }`}
         >
           {statusMessage}
         </h3>
+        {detailError && (
+          <p className="text-xs font-mono text-rose-600">{detailError}</p>
+        )}
 
-        {/* Online / Offline Device Status Only */}
-        <div
-          className={`inline-flex items-center gap-1.5 mt-2 px-3 py-1 rounded-full text-xs font-mono font-bold border shadow-2xs ${
-            isDeviceOnline
-              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-              : 'bg-rose-50 text-rose-700 border-rose-200'
-          }`}
+        <button
+          type="button"
+          onClick={handleConnectScanner}
+          className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
         >
-          <span
-            className={`w-2 h-2 rounded-full ${
-              isDeviceOnline ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
-            }`}
-          />
-          <span>{isDeviceOnline ? 'Online' : 'Offline'}</span>
-        </div>
+          <PlugZap className="w-3.5 h-3.5" />
+          <span>Connect Sensor</span>
+        </button>
       </div>
     </div>
   );
 };
-
-export default FingerprintScannerHUD;

@@ -111,9 +111,26 @@ export interface Employee {
   fingerprintSensor?: string; // e.g. 'ZKTeco Live20M'
   fingerprints?: FingerprintRecord | null;
   hasFingerprint?: boolean;
+  mealEligible?: boolean;
+  registrationStatus?: 'PENDING' | 'REGISTERED' | 'SUSPENDED';
+  fingerprintTemplateReference?: string;
   // Face Recognition details:
   face_descriptor?: number[] | null;
   embedding?: number[] | null;
+}
+
+export interface FingerprintHardwareStatus {
+  connected: boolean;
+  deviceName: string;
+  serialNumber: string;
+  firmwareVersion: string;
+  sdkInitialized: boolean;
+  sensorCount: number;
+  width?: number;
+  height?: number;
+  dpi?: number;
+  isCapturing?: boolean;
+  errorMessage?: string;
 }
 
 export interface MealSlotConfig {

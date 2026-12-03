@@ -117,30 +117,9 @@ class BiometricService {
     return { ...this.config };
   }
 
-  public generateFingerprintGraphic(quality = 75, label = 'BIOMETRIC SCAN'): string {
-    const color = quality >= 60 ? '#10b981' : quality >= 40 ? '#f59e0b' : '#ef4444';
-    const svg = `
-      <svg xmlns="http://www.w3.org/2000/svg" width="300" height="400" viewBox="0 0 300 400" fill="#0f172a">
-        <rect width="100%" height="100%" fill="#090d16" rx="16"/>
-        <g stroke="${color}" stroke-width="4.5" stroke-linecap="round" fill="none" opacity="0.9">
-          <ellipse cx="150" cy="190" rx="35" ry="50" stroke-dasharray="8 6"/>
-          <ellipse cx="150" cy="190" rx="60" ry="80"/>
-          <ellipse cx="150" cy="190" rx="85" ry="110" stroke-dasharray="14 8"/>
-          <ellipse cx="150" cy="190" rx="110" ry="140" stroke-dasharray="20 12"/>
-          <path d="M 115,120 C 135,80 165,80 185,120"/>
-          <path d="M 95,160 C 115,100 185,100 205,160"/>
-          <path d="M 80,210 C 85,270 215,270 220,210"/>
-          <path d="M 70,250 C 90,320 210,320 230,250"/>
-        </g>
-        <circle cx="150" cy="190" r="12" fill="${color}" opacity="0.2"/>
-        <circle cx="150" cy="190" r="5" fill="${color}"/>
-        <rect x="20" y="340" width="260" height="40" rx="8" fill="#1e293b" opacity="0.8"/>
-        <text x="150" y="365" fill="${color}" font-size="13" font-family="monospace" text-anchor="middle" font-weight="bold">
-          ${label} (${quality}%)
-        </text>
-      </svg>
-    `.trim();
-    return `data:image/svg+xml;base64,${btoa(svg)}`;
+  public generateFingerprintGraphic(_quality = 75, _label = 'BIOMETRIC SCAN'): string {
+    // Hardware-only capture mode: do not synthesize fake fingerprint images.
+    return '';
   }
 
   /**
@@ -151,22 +130,18 @@ class BiometricService {
     activeDevice: BiometricDeviceInfo;
   }> {
     if (this.config.mockMode || this.config.preferredAdapter === 'mock') {
-      const sim: BiometricDeviceInfo = {
-        id: 'mock:live20m',
-        adapterType: 'mock',
-        isConnected: true,
-        make: 'ZKTeco (Simulator)',
+      const offlineSim: BiometricDeviceInfo = {
+        id: 'offline-no-mock',
+        adapterType: 'zkteco-live20m',
+        isConnected: false,
+        make: 'ZKTeco',
         model: 'Live20M',
-        serialNo: 'SIM-LIVE20M',
-        protocol: 'Simulator Mode',
-        templateFormat: 'ZKFINGER_V10',
+        serialNo: '',
         width: 300,
         height: 400,
-        supportsLiveness: true,
-        supportsOnboardStorage: true,
-        capacity: 2000,
+        error: 'Physical ZKTeco Live20M scanner required (simulation disabled).',
       };
-      return { devices: [sim], activeDevice: sim };
+      return { devices: [], activeDevice: offlineSim };
     }
 
     const now = Date.now();
@@ -342,10 +317,6 @@ class BiometricService {
    * Capture a live touch using active Universal Adapter (ZKTeco Live20M, RD, Mantra, SecuGen, or Mock)
    */
   public async captureFingerprint(quality = 60, timeout = 10): Promise<BiometricCaptureResult> {
-    if (this.config.mockMode || this.config.preferredAdapter === 'mock') {
-      return this.simulateCapture(quality);
-    }
-
     let res: any;
     if (this.clientLoopbackServerUrl) {
       try {
@@ -407,12 +378,10 @@ class BiometricService {
     }
 
     if (res && res.success) {
-      const tpl = res.template || res.isoTemplate || '';
-      const q = Number(res.quality || 75);
+      const tpl = res.captureId || res.template || res.isoTemplate || '';
+      const q = Number(res.quality || 0);
       let bmp = res.bitmapData || '';
-      if (!bmp) {
-        bmp = this.generateFingerprintGraphic(q, `${res.make || ''} ${res.model || 'SCAN'}`.trim().toUpperCase());
-      } else if (!bmp.startsWith('data:image')) {
+      if (bmp && !bmp.startsWith('data:image')) {
         bmp = `data:image/bmp;base64,${bmp}`;
       }
 
@@ -589,28 +558,6 @@ class BiometricService {
     }
 
     return { isDuplicate: false };
-  }
-
-  private simulateCapture(targetQuality: number): BiometricCaptureResult {
-    const q = Math.floor(Math.random() * 18) + Math.max(72, targetQuality);
-    const mockHash = Math.random().toString(36).substring(2, 14);
-    const mockTpl = btoa(`ZK_LIVE20M_V10_${mockHash}_${Date.now()}`);
-    return {
-      success: true,
-      errorCode: 0,
-      errorDescription: 'Simulated ZKTeco Live20M Capture Successful',
-      bitmapData: this.generateFingerprintGraphic(q, 'LIVE20M SIM'),
-      template: mockTpl,
-      isoTemplate: mockTpl,
-      templateFormat: 'ZKFINGER_V10',
-      adapterType: 'mock',
-      make: 'ZKTeco (Simulator)',
-      model: 'Live20M',
-      imageWidth: 300,
-      imageHeight: 400,
-      quality: q,
-      livenessPassed: true,
-    };
   }
 }
 

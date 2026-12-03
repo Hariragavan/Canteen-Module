@@ -15,11 +15,13 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { soundEngine } from '../../services/soundEngine';
+import { apiClient } from '../../services/apiClient';
 import { biometricService } from '../../services/biometricService';
 import type {
   BiometricAdapterType,
   BiometricDeviceInfo,
   BiometricSensorConfig,
+  FingerprintHardwareStatus,
 } from '../../types';
 
 interface HardwareDiagnosticsModalProps {
@@ -40,6 +42,16 @@ export const HardwareDiagnosticsModal: React.FC<HardwareDiagnosticsModalProps> =
   const [sensorConfig, setSensorConfig] = useState<BiometricSensorConfig>(
     biometricService.getCachedConfig()
   );
+  const [hwStatus, setHwStatus] = useState<FingerprintHardwareStatus>({
+    connected: false,
+    deviceName: 'ZKTeco Live20M',
+    serialNumber: '',
+    firmwareVersion: '',
+    sdkInitialized: false,
+    sensorCount: 0,
+    errorMessage: '',
+  });
+  const [hwPhase, setHwPhase] = useState<'initializing' | 'connected' | 'disconnected' | 'scanning'>('disconnected');
   const [detectedDevices, setDetectedDevices] = useState<BiometricDeviceInfo[]>([]);
   const [activeDevice, setActiveDevice] = useState<BiometricDeviceInfo | null>(null);
   const [isDiscovering, setIsDiscovering] = useState<boolean>(false);
@@ -56,12 +68,54 @@ export const HardwareDiagnosticsModal: React.FC<HardwareDiagnosticsModalProps> =
 
   const refreshSensors = async () => {
     setIsDiscovering(true);
+    setHwPhase('initializing');
     try {
-      const cfg = await biometricService.loadConfig();
+      const [cfg, liveStatus, discovered] = await Promise.all([
+        biometricService.loadConfig(),
+        apiClient.getFingerprintStatus(),
+        biometricService.discoverDevices(true),
+      ]);
       setSensorConfig(cfg);
-      const { devices, activeDevice: active } = await biometricService.discoverDevices(true);
-      setDetectedDevices(devices);
-      setActiveDevice(active);
+      setHwStatus(liveStatus);
+      setDetectedDevices(discovered.devices);
+      setActiveDevice(discovered.activeDevice);
+      setHwPhase(liveStatus.connected ? 'connected' : 'disconnected');
+    } finally {
+      setIsDiscovering(false);
+    }
+  };
+
+  const handleConnectBridgeScanner = async () => {
+    setIsDiscovering(true);
+    setHwPhase('initializing');
+    try {
+      const st = await apiClient.connectFingerprintScanner(0);
+      setHwStatus(st);
+      setHwPhase(st.connected ? 'connected' : 'disconnected');
+      if (st.connected) {
+        soundEngine.playVerificationChime();
+        setConfigSavedBanner(`Connected ${st.deviceName || 'Live20M'} (SN: ${st.serialNumber || 'Unknown'})`);
+      } else {
+        soundEngine.playWarningBuzzer();
+        setTestCapturePreview({
+          success: false,
+          message: st.errorMessage || 'Sensor connection failed.',
+        });
+      }
+      await refreshSensors();
+    } finally {
+      setIsDiscovering(false);
+    }
+  };
+
+  const handleDisconnectBridgeScanner = async () => {
+    setIsDiscovering(true);
+    try {
+      const st = await apiClient.disconnectFingerprintScanner();
+      setHwStatus(st);
+      setHwPhase('disconnected');
+      setConfigSavedBanner('Scanner disconnected safely.');
+      await refreshSensors();
     } finally {
       setIsDiscovering(false);
     }
@@ -94,24 +148,26 @@ export const HardwareDiagnosticsModal: React.FC<HardwareDiagnosticsModalProps> =
 
   const handleTestLiveBiometricCapture = async () => {
     setIsTestingCapture(true);
+    setHwPhase('scanning');
     setTestCapturePreview(null);
     soundEngine.playScannerBeep();
     try {
-      const res = await biometricService.captureFingerprint(sensorConfig.minQuality || 60, 8);
+      const res = await apiClient.captureFingerprintSample(10000, sensorConfig.minQuality || 55);
+      setHwPhase(hwStatus.connected ? 'connected' : 'disconnected');
       if (res.success) {
         soundEngine.playVerificationChime();
         setTestCapturePreview({
           success: true,
-          message: `✓ ${res.make} ${res.model} (${res.imageWidth}×${res.imageHeight}) • Quality: ${res.quality}% • Liveness: ${res.livenessPassed ? 'OK' : 'N/A'}`,
+          message: `OK: ${res.deviceName || 'ZKTeco Live20M'} (${res.width || 300}x${res.height || 400}) • Quality: ${res.quality}% • SN: ${res.serialNumber || hwStatus.serialNumber || 'USB'}`,
           bitmapData: res.bitmapData,
-          format: res.templateFormat,
+          format: 'ZKFINGER_V10',
           quality: res.quality,
         });
       } else {
         soundEngine.playWarningBuzzer();
         setTestCapturePreview({
           success: false,
-          message: res.errorDescription || 'Sensor test capture failed or timed out.',
+          message: res.errorMessage || 'Sensor test capture failed or timed out.',
         });
       }
     } finally {
@@ -184,17 +240,25 @@ export const HardwareDiagnosticsModal: React.FC<HardwareDiagnosticsModalProps> =
               </div>
               <div className="flex items-center gap-2">
                 <span
-                  className={`text-[10px] font-mono px-2.5 py-0.5 rounded-full font-bold border flex items-center gap-1 ${
-                    activeDevice?.isConnected
+                  className={`text-[10px] font-mono px-2.5 py-0.5 rounded-full font-bold border flex items-center gap-1.5 ${
+                    hwPhase === 'scanning'
+                      ? 'bg-blue-100 text-blue-800 border-blue-300'
+                      : hwPhase === 'initializing'
+                      ? 'bg-amber-100 text-amber-800 border-amber-300'
+                      : hwStatus.connected || activeDevice?.isConnected
                       ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                      : 'bg-amber-100 text-amber-800 border-amber-300'
+                      : 'bg-rose-100 text-rose-800 border-rose-300'
                   }`}
                 >
                   <Usb className="w-3 h-3" />
                   <span>
-                    {activeDevice?.isConnected
-                      ? `${activeDevice.make} ${activeDevice.model}`
-                      : 'No Hardware Detected'}
+                    {hwPhase === 'scanning'
+                      ? 'Fingerprint Scanning'
+                      : hwPhase === 'initializing'
+                      ? 'Initializing'
+                      : hwStatus.connected || activeDevice?.isConnected
+                      ? 'Device Connected'
+                      : 'Device Disconnected'}
                   </span>
                 </span>
                 <button
@@ -202,17 +266,39 @@ export const HardwareDiagnosticsModal: React.FC<HardwareDiagnosticsModalProps> =
                   onClick={refreshSensors}
                   disabled={isDiscovering}
                   className="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 transition-colors cursor-pointer"
-                  title="Scan all USB / Bridge / UART ports"
+                  title="Test Device"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isDiscovering ? 'animate-spin' : ''}`} />
                 </button>
               </div>
             </div>
 
-            {detectedDevices.length === 0 && activeDevice?.error && (
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-xs text-amber-900 flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <span>{activeDevice.error}</span>
+            {/* Live20M SDK Telemetry Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
+              <div className="bg-white p-2 rounded-lg border border-slate-200">
+                <div className="text-[9px] text-slate-400 uppercase">Device Model</div>
+                <div className="font-bold text-slate-800 truncate">{hwStatus.deviceName || 'Live20M'}</div>
+              </div>
+              <div className="bg-white p-2 rounded-lg border border-slate-200">
+                <div className="text-[9px] text-slate-400 uppercase">Serial Number</div>
+                <div className="font-bold text-slate-800 truncate">{hwStatus.serialNumber || 'Not Detected'}</div>
+              </div>
+              <div className="bg-white p-2 rounded-lg border border-slate-200">
+                <div className="text-[9px] text-slate-400 uppercase">SDK Init</div>
+                <div className={`font-bold ${hwStatus.sdkInitialized ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  {hwStatus.sdkInitialized ? 'Initialized' : 'Not Initialized'}
+                </div>
+              </div>
+              <div className="bg-white p-2 rounded-lg border border-slate-200">
+                <div className="text-[9px] text-slate-400 uppercase">Sensors Detected</div>
+                <div className="font-bold text-slate-800">{hwStatus.sensorCount ?? 0}</div>
+              </div>
+            </div>
+
+            {hwStatus.errorMessage && !hwStatus.connected && (
+              <div className="bg-rose-50 border border-rose-200 rounded-xl p-2.5 text-xs text-rose-800 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{hwStatus.errorMessage}</span>
               </div>
             )}
 
@@ -255,7 +341,6 @@ export const HardwareDiagnosticsModal: React.FC<HardwareDiagnosticsModalProps> =
                   <option value="rd-service">Universal UIDAI RD Service (11100–11110)</option>
                   <option value="mantra-client">Mantra MFS100 Client Service (8032)</option>
                   <option value="secugen-webapi">SecuGen WebAPI (8443 / 8000)</option>
-                  <option value="mock">Software Simulator Mode (Demo / Testing)</option>
                 </select>
               </div>
 
@@ -265,7 +350,7 @@ export const HardwareDiagnosticsModal: React.FC<HardwareDiagnosticsModalProps> =
                   type="text"
                   value={sensorConfig.zkAgentUrl}
                   onChange={(e) => setSensorConfig({ ...sensorConfig, zkAgentUrl: e.target.value })}
-                  placeholder="http://127.0.0.1:24008"
+                  placeholder="http://127.0.0.1:24009"
                   className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
@@ -319,26 +404,55 @@ export const HardwareDiagnosticsModal: React.FC<HardwareDiagnosticsModalProps> =
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
                 type="button"
+                onClick={refreshSensors}
+                disabled={isDiscovering}
+                className="px-3 py-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold shadow-2xs flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isDiscovering ? 'animate-spin' : ''}`} />
+                <span>Test Device</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleConnectBridgeScanner}
+                disabled={isDiscovering}
+                className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <Usb className="w-3.5 h-3.5" />
+                <span>Connect Scanner</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDisconnectBridgeScanner}
+                disabled={isDiscovering}
+                className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold shadow-2xs flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <span>Disconnect Scanner</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleSaveSensorConfig}
                 disabled={isSavingConfig}
-                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                className="px-3.5 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
               >
                 {isSavingConfig ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                <span>Save Sensor Settings</span>
+                <span>Save Settings</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleTestLiveBiometricCapture}
                 disabled={isTestingCapture}
-                className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
               >
                 {isTestingCapture ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <Fingerprint className="w-3.5 h-3.5 text-emerald-400" />
+                  <Fingerprint className="w-3.5 h-3.5 text-white" />
                 )}
-                <span>{isTestingCapture ? 'Scanning Finger...' : 'Test Live Capture'}</span>
+                <span>{isTestingCapture ? 'Fingerprint Scanning...' : 'Test Fingerprint'}</span>
               </button>
             </div>
 

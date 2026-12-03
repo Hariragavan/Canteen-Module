@@ -4,6 +4,7 @@ import type {
   BiometricSensorConfig,
   BiometricTemplateFormat,
   Employee,
+  FingerprintHardwareStatus,
   FingerprintRecord,
   FoodTransportRecord,
   MealFeedback,
@@ -113,6 +114,9 @@ class ApiClient {
         subsidyRate: d.subsidy_rate ?? 1.0,
         hasFingerprint: Boolean(d.has_fingerprint),
         fingerprintSensor: d.fingerprint_sensor || '',
+        mealEligible: d.meal_eligible !== false,
+        registrationStatus: d.registration_status || (d.has_fingerprint ? 'REGISTERED' : 'PENDING'),
+        fingerprintTemplateReference: d.fingerprint_template_reference || '',
         biometricModes: Array.isArray(d.biometric_modes) ? d.biometric_modes : [],
         face_descriptor: d.face_descriptor || null,
         embedding: d.face_descriptor || null,
@@ -134,6 +138,8 @@ class ApiClient {
         face_descriptor: emp.face_descriptor || emp.embedding || null,
         has_fingerprint: Boolean(emp.hasFingerprint),
         fingerprint_sensor: emp.fingerprintSensor || '',
+        meal_eligible: emp.mealEligible !== false,
+        registration_status: emp.registrationStatus || (emp.hasFingerprint ? 'REGISTERED' : 'PENDING'),
         biometric_modes: emp.biometricModes || [],
         confidence_score: emp.confidence ?? 0.98,
         subsidy_rate: emp.subsidyRate ?? 1.0,
@@ -180,6 +186,8 @@ class ApiClient {
       if (emp.face_descriptor !== undefined) payload.face_descriptor = emp.face_descriptor;
       if (emp.hasFingerprint !== undefined) payload.has_fingerprint = emp.hasFingerprint;
       if (emp.fingerprintSensor !== undefined) payload.fingerprint_sensor = emp.fingerprintSensor;
+      if (emp.mealEligible !== undefined) payload.meal_eligible = emp.mealEligible;
+      if (emp.registrationStatus !== undefined) payload.registration_status = emp.registrationStatus;
       if (emp.biometricModes !== undefined) payload.biometric_modes = emp.biometricModes;
       if (emp.subsidyRate !== undefined) payload.subsidy_rate = emp.subsidyRate;
 
@@ -676,6 +684,193 @@ class ApiClient {
 
   public async captureMantraFingerprint(timeout = 10000) {
     return this.captureBiometricFingerprint({ timeout });
+  }
+
+  // ==========================================================================
+  // DEDICATED ZKTECO LIVE20M HARDWARE BRIDGE API (/api/fingerprint/*)
+  // ==========================================================================
+  public async getFingerprintStatus(): Promise<FingerprintHardwareStatus> {
+    try {
+      const res = await this.request('/fingerprint/status');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } catch (err: any) {
+      return {
+        connected: false,
+        deviceName: 'ZKTeco Live20M',
+        serialNumber: '',
+        firmwareVersion: '',
+        sdkInitialized: false,
+        sensorCount: 0,
+        errorMessage: err.message || 'Hardware bridge unavailable',
+      };
+    }
+  }
+
+  public async connectFingerprintScanner(deviceIndex = 0): Promise<FingerprintHardwareStatus> {
+    try {
+      const res = await this.request('/fingerprint/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceIndex }),
+      });
+      return await res.json();
+    } catch (err: any) {
+      return {
+        connected: false,
+        deviceName: 'ZKTeco Live20M',
+        serialNumber: '',
+        firmwareVersion: '',
+        sdkInitialized: false,
+        sensorCount: 0,
+        errorMessage: err.message || 'Connect failed',
+      };
+    }
+  }
+
+  public async disconnectFingerprintScanner(): Promise<FingerprintHardwareStatus> {
+    try {
+      const res = await this.request('/fingerprint/disconnect', { method: 'POST' });
+      return await res.json();
+    } catch (err: any) {
+      return {
+        connected: false,
+        deviceName: 'ZKTeco Live20M',
+        serialNumber: '',
+        firmwareVersion: '',
+        sdkInitialized: false,
+        sensorCount: 0,
+        errorMessage: err.message || 'Disconnect failed',
+      };
+    }
+  }
+
+  public async cancelFingerprintCapture(): Promise<void> {
+    try {
+      await this.request('/fingerprint/cancel', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+  }
+
+  public async captureFingerprintSample(timeout = 10000, quality = 55): Promise<{
+    success: boolean;
+    errorCode?: number;
+    errorMessage?: string;
+    captureId?: string;
+    quality?: number;
+    livenessPassed?: boolean;
+    width?: number;
+    height?: number;
+    bitmapData?: string;
+    deviceName?: string;
+    serialNumber?: string;
+    connected?: boolean;
+  }> {
+    try {
+      const res = await this.request('/fingerprint/capture', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ timeout, quality }),
+      });
+      return await res.json();
+    } catch (err: any) {
+      return { success: false, errorCode: -1, errorMessage: err.message || 'Capture request failed' };
+    }
+  }
+
+  public async enrollFingerprintSamples(payload: {
+    captureIds: string[];
+    employeeId?: string;
+    otherCaptureId?: string;
+  }): Promise<{
+    success: boolean;
+    enrolledCaptureId?: string;
+    duplicate?: boolean;
+    matchedEmployee?: { employeeId: string; employeeName: string; dept: string; score: number };
+    errorMessage?: string;
+  }> {
+    try {
+      const res = await this.request('/fingerprint/enroll', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (err: any) {
+      return { success: false, errorMessage: err.message || 'Enroll merge failed' };
+    }
+  }
+
+  public async verifyFingerprint1To1(payload: {
+    employeeId: string;
+    captureId?: string;
+  }): Promise<{
+    isMatch: boolean;
+    score: number;
+    matchedFinger?: string;
+    engine?: string;
+    errorMessage?: string;
+  }> {
+    try {
+      const res = await this.request('/fingerprint/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (err: any) {
+      return { isMatch: false, score: 0, errorMessage: err.message || '1:1 Verify failed' };
+    }
+  }
+
+  public async identifyFingerprint1ToN(captureId?: string): Promise<{
+    isMatch: boolean;
+    employeeId?: string;
+    employeeName?: string;
+    department?: string;
+    mealEligible?: boolean;
+    matchedFinger?: string;
+    score: number;
+    engine?: string;
+    errorMessage?: string;
+  }> {
+    try {
+      const res = await this.request('/fingerprint/identify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(captureId ? { captureId } : {}),
+      });
+      return await res.json();
+    } catch (err: any) {
+      return { isMatch: false, score: 0, errorMessage: err.message || '1:N Identify failed' };
+    }
+  }
+
+  public async scanMealWithFingerprint(payload: {
+    mealType: string;
+    captureId?: string;
+    autoCreateOrder?: boolean;
+  }): Promise<{
+    verified: boolean;
+    status: 'APPROVED' | 'NOT_RECOGNIZED' | 'ALREADY_COLLECTED' | 'NOT_ELIGIBLE' | 'DISCONNECTED' | 'CAPTURE_FAILED' | 'ERROR';
+    message: string;
+    matchedFinger?: string;
+    matchScore?: number;
+    quality?: number;
+    employee?: Employee;
+    errorMessage?: string;
+  }> {
+    try {
+      const res = await this.request('/fingerprint/scan-meal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (err: any) {
+      return { verified: false, status: 'DISCONNECTED', message: err.message || 'Fingerprint Device Disconnected' };
+    }
   }
 }
 

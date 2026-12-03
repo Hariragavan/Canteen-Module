@@ -6,7 +6,15 @@ import {
   matchIsoMinutiae,
   compareTemplatesPureJs,
 } from '../services/isoMinutiaeMatcher.js';
-import { biometricAdapterManager } from '../services/biometricAdapterManager.js';
+import { biometricAdapterManager, isValidZkV10Template } from '../services/biometricAdapterManager.js';
+import {
+  encryptTemplate,
+  decryptTemplate,
+  sanitizeFingerprintForClient,
+  storeCaptureSession,
+  getCaptureSession,
+  deleteCaptureSession,
+} from '../services/biometricCrypto.js';
 
 function buildSyntheticIsoFmr(minutiae, width = 300, height = 400, quality = 88) {
   const headerLen = 28;
@@ -148,4 +156,86 @@ test('BiometricAdapterManager discovers and captures from ZKTeco Live20M HTTP br
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('biometricCrypto encrypts templates with AES-256-GCM, strips templates/bitmaps in API responses, and manages ephemeral captures', () => {
+  const rawTemplate = 'WktGaW5nZXJWMTBUZW1wbGF0ZURhdGE=';
+  const encrypted = encryptTemplate(rawTemplate);
+  assert.ok(encrypted.startsWith('enc:v1:'));
+  assert.notEqual(encrypted, rawTemplate);
+  assert.equal(decryptTemplate(encrypted), rawTemplate);
+
+  // Double-encrypting is idempotent and decrypting returns plaintext
+  assert.equal(decryptTemplate(encryptTemplate(encrypted)), rawTemplate);
+  assert.equal(encryptTemplate(''), '');
+  assert.equal(decryptTemplate(''), '');
+
+  const sanitized = sanitizeFingerprintForClient({
+    _id: 'fp_obj_1',
+    employeeId: 'EMP-1001',
+    employeeName: 'Ananya Roy',
+    dept: 'Employee',
+    encrypted_template: encrypted,
+    sensorMake: 'ZKTeco',
+    deviceModel: 'Live20M',
+    sensorSerialNo: '1936263800137',
+    finger1: {
+      fingerName: 'Primary Touch',
+      template: encrypted,
+      isoTemplate: encrypted,
+      bitmapData: 'data:image/bmp;base64,RAWIMAGE',
+      quality: 89,
+      samples: [
+        { sampleIndex: 1, template: encrypted, isoTemplate: encrypted, bitmapData: 'data:image/bmp;base64,S1', quality: 87 },
+        { sampleIndex: 2, template: encrypted, isoTemplate: encrypted, bitmapData: 'data:image/bmp;base64,S2', quality: 89 },
+        { sampleIndex: 3, template: encrypted, isoTemplate: encrypted, bitmapData: 'data:image/bmp;base64,S3', quality: 88 },
+      ],
+    },
+    finger2: {
+      fingerName: 'Backup Touch',
+      template: '',
+      isoTemplate: '',
+      bitmapData: '',
+      quality: 0,
+      samples: [],
+    },
+  });
+
+  assert.equal(sanitized.employeeId, 'EMP-1001');
+  assert.equal('encrypted_template' in sanitized, false);
+  assert.equal(sanitized.finger1.enrolled, true);
+  assert.equal(sanitized.finger1.template, '');
+  assert.equal(sanitized.finger1.isoTemplate, '');
+  assert.equal(sanitized.finger1.bitmapData, '');
+  assert.equal(sanitized.finger1.sampleCount, 3);
+  assert.equal(sanitized.finger1.samples[0].template, '');
+  assert.equal(sanitized.finger1.samples[0].bitmapData, '');
+  assert.equal(sanitized.finger2.enrolled, false);
+
+  const capId = storeCaptureSession({ template: rawTemplate, quality: 88 });
+  assert.ok(capId.startsWith('cap_'));
+  assert.equal(getCaptureSession(capId)?.template, rawTemplate);
+  deleteCaptureSession(capId);
+  assert.equal(getCaptureSession(capId), null);
+});
+
+test('isValidZkV10Template accepts binary ZKFinger V10 SS2x templates and rejects legacy/ISO strings before native DLL calls', () => {
+  const validZk = Buffer.alloc(128, 0);
+  validZk[0] = 0x4d;
+  validZk[1] = 0x27;
+  validZk[2] = 0x53; // 'S'
+  validZk[3] = 0x53; // 'S'
+  validZk[4] = 0x32; // '2'
+  validZk[5] = 0x31; // '1'
+  assert.equal(isValidZkV10Template(validZk.toString('base64')), true);
+
+  // Legacy ASCII timestamp/mock string like those in older DB records ('2026-11-...')
+  const legacyAscii = Buffer.from('2026-11-28T10:00:00.000Z-legacy-template-data-padding-000000').toString('base64');
+  assert.equal(isValidZkV10Template(legacyAscii), false);
+
+  // ISO 19794-2 'FMR\0' header must not be handed to ZKTeco native DLL
+  const isoFmr = Buffer.alloc(128, 0);
+  isoFmr.write('FMR\0', 0, 'ascii');
+  assert.equal(isValidZkV10Template(isoFmr.toString('base64')), false);
+  assert.equal(isValidZkV10Template(''), false);
 });

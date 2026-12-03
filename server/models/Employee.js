@@ -52,6 +52,19 @@ const EmployeeSchema = new mongoose.Schema(
       type: Number,
       default: 1.0,
     },
+    meal_eligible: {
+      type: Boolean,
+      default: true,
+    },
+    registration_status: {
+      type: String,
+      enum: ['PENDING', 'REGISTERED', 'SUSPENDED'],
+      default: 'PENDING',
+    },
+    fingerprint_template_reference: {
+      type: String,
+      default: '',
+    },
     is_active: {
       type: Boolean,
       default: true,

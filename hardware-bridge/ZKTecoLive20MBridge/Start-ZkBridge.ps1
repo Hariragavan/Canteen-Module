@@ -19,5 +19,16 @@ if (-not (Test-Path $ZkCSharpDll)) {
 $env:ZKTECO_BRIDGE_PORT = "$Port"
 $source = Get-Content -Path $ProgramCs -Raw -Encoding UTF8
 
+# Ensure .NET Fusion resolves libzkfpcsharp.dll when hosted inside powershell.exe
+$null = [System.Reflection.Assembly]::LoadFrom($ZkCSharpDll)
+$resolver = [ResolveEventHandler]{
+  param($sender, $args)
+  if ($args.Name -like "libzkfpcsharp*") {
+    return [System.Reflection.Assembly]::LoadFrom($ZkCSharpDll)
+  }
+  return $null
+}
+[AppDomain]::CurrentDomain.add_AssemblyResolve($resolver)
+
 Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies @($ZkCSharpDll, "System.Web.Extensions.dll")
 [ZKTecoLive20MBridge.Program]::Main(@())

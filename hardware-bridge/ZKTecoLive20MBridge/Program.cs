@@ -118,6 +118,14 @@ namespace ZKTecoLive20MBridge
             return fallback;
         }
 
+        private static bool IsValidZkTemplateBytes(byte[] bytes)
+        {
+            // ZKTeco ZKFinger V10.0 binary templates are 40..2048 bytes and embed "SS2x" header at offset 2..4.
+            // Rejecting malformed/ISO-19794/legacy non-ZK templates avoids native access violations inside libzkfp.dll.
+            if (bytes == null || bytes.Length < 40 || bytes.Length > 2048) return false;
+            return bytes[2] == (byte)'S' && bytes[3] == (byte)'S' && bytes[4] == (byte)'2';
+        }
+
         private void EnsureDbAlgorithmInitialized()
         {
             if (_dbHandle == IntPtr.Zero)
@@ -143,12 +151,14 @@ namespace ZKTecoLive20MBridge
                             if (cnt <= 0)
                             {
                                 _lastError = "No ZKTeco fingerprint sensor detected (sensorCount=0).";
+                                if (_dbHandle != IntPtr.Zero) { zkfp2.DBFree(_dbHandle); _dbHandle = IntPtr.Zero; }
                                 zkfp2.Terminate();
                                 _sdkInitialized = false;
                             }
                             else
                             {
                                 // Leave disconnected until Connect is explicitly called or auto-connect
+                                if (_dbHandle != IntPtr.Zero) { zkfp2.DBFree(_dbHandle); _dbHandle = IntPtr.Zero; }
                                 zkfp2.Terminate();
                                 _sdkInitialized = false;
                                 _lastError = "";
@@ -576,13 +586,13 @@ namespace ZKTecoLive20MBridge
                     byte[] t1 = Convert.FromBase64String(sampleTemplatesB64[0]);
                     byte[] t2 = Convert.FromBase64String(sampleTemplatesB64[1]);
                     byte[] t3 = Convert.FromBase64String(sampleTemplatesB64[2]);
-                    if (t1.Length == 0 || t2.Length == 0 || t3.Length == 0)
+                    if (!IsValidZkTemplateBytes(t1) || !IsValidZkTemplateBytes(t2) || !IsValidZkTemplateBytes(t3))
                     {
                         return new Dictionary<string, object>
                         {
                             { "success", false },
                             { "errorCode", -5 },
-                            { "errorMessage", "Empty fingerprint template sample is not allowed." }
+                            { "errorMessage", "Invalid or non-ZKFinger V10 fingerprint template sample." }
                         };
                     }
 
@@ -662,6 +672,16 @@ namespace ZKTecoLive20MBridge
 
                     byte[] pBytes = Convert.FromBase64String(probeB64);
                     byte[] cBytes = Convert.FromBase64String(candidateB64);
+                    if (!IsValidZkTemplateBytes(pBytes) || !IsValidZkTemplateBytes(cBytes))
+                    {
+                        return new Dictionary<string, object>
+                        {
+                            { "isMatch", false },
+                            { "score", 0 },
+                            { "errorMessage", "Incompatible or legacy non-ZKFinger V10 template skipped safely." }
+                        };
+                    }
+
                     int score = zkfp2.DBMatch(_dbHandle, pBytes, cBytes);
                     if (score < 0)
                     {
@@ -747,7 +767,7 @@ namespace ZKTecoLive20MBridge
                         try
                         {
                             byte[] tBytes = Convert.FromBase64String(tB64);
-                            if (tBytes.Length == 0) continue;
+                            if (!IsValidZkTemplateBytes(tBytes)) continue;
                             int addRet = zkfp2.DBAdd(_dbHandle, nextFid, tBytes);
                             if (addRet == 0)
                             {
@@ -759,6 +779,24 @@ namespace ZKTecoLive20MBridge
                     }
 
                     byte[] probeBytes = Convert.FromBase64String(probeB64);
+                    if (!IsValidZkTemplateBytes(probeBytes))
+                    {
+                        return new Dictionary<string, object>
+                        {
+                            { "isMatch", false },
+                            { "score", 0 },
+                            { "errorMessage", "Probe template is not a valid ZKFinger V10 binary template." }
+                        };
+                    }
+                    if (fidToEntry.Count == 0)
+                    {
+                        return new Dictionary<string, object>
+                        {
+                            { "isMatch", false },
+                            { "score", 0 },
+                            { "errorMessage", "Fingerprint Not Recognized" }
+                        };
+                    }
                     int matchedFid = 0;
                     int score = 0;
                     int idRet = zkfp2.DBIdentify(_dbHandle, probeBytes, ref matchedFid, ref score);
@@ -859,13 +897,21 @@ namespace ZKTecoLive20MBridge
 
         private static void WriteJson(HttpListenerResponse res, int statusCode, object payload)
         {
-            string jsonText = Json.Serialize(payload);
-            byte[] buf = Encoding.UTF8.GetBytes(jsonText);
-            res.StatusCode = statusCode;
-            res.ContentType = "application/json; charset=utf-8";
-            res.ContentLength64 = buf.Length;
-            res.OutputStream.Write(buf, 0, buf.Length);
-            res.Close();
+            try
+            {
+                string jsonText = Json.Serialize(payload);
+                byte[] buf = Encoding.UTF8.GetBytes(jsonText);
+                res.StatusCode = statusCode;
+                res.ContentType = "application/json; charset=utf-8";
+                res.ContentLength64 = buf.Length;
+                res.OutputStream.Write(buf, 0, buf.Length);
+                res.Close();
+            }
+            catch
+            {
+                // Ignore client disconnect / aborted socket so ThreadPool thread never crashes the bridge
+                try { res.Abort(); } catch { }
+            }
         }
 
         private static Dictionary<string, object> ReadJsonBody(HttpListenerRequest req)
@@ -944,35 +990,35 @@ namespace ZKTecoLive20MBridge
         {
             HttpListenerRequest req = ctx.Request;
             HttpListenerResponse res = ctx.Response;
-            string origin = req.Headers["Origin"];
-
-            if (!IsAllowedOrigin(origin))
-            {
-                WriteJson(res, 403, new { error = "Origin not allowed for localhost hardware bridge." });
-                return;
-            }
-
-            if (!string.IsNullOrEmpty(origin))
-            {
-                res.Headers.Add("Access-Control-Allow-Origin", origin);
-                res.Headers.Add("Vary", "Origin");
-            }
-            res.Headers.Add("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-            res.Headers.Add("Access-Control-Allow-Headers", "Content-Type");
-            res.Headers.Add("Cache-Control", "no-store");
-
-            if (req.HttpMethod.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
-            {
-                res.StatusCode = 204;
-                res.Close();
-                return;
-            }
-
-            string path = (req.Url != null ? req.Url.AbsolutePath : "/").TrimEnd('/').ToLowerInvariant();
-            if (string.IsNullOrEmpty(path)) path = "/";
-
             try
             {
+                string origin = req.Headers["Origin"];
+
+                if (!IsAllowedOrigin(origin))
+                {
+                    WriteJson(res, 403, new { error = "Origin not allowed for localhost hardware bridge." });
+                    return;
+                }
+
+                if (!string.IsNullOrEmpty(origin))
+                {
+                    res.Headers.Add("Access-Control-Allow-Origin", origin);
+                    res.Headers.Add("Vary", "Origin");
+                }
+                res.Headers.Add("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+                res.Headers.Add("Access-Control-Allow-Headers", "Content-Type");
+                res.Headers.Add("Cache-Control", "no-store");
+
+                if (req.HttpMethod.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
+                {
+                    res.StatusCode = 204;
+                    res.Close();
+                    return;
+                }
+
+                string path = (req.Url != null ? req.Url.AbsolutePath : "/").TrimEnd('/').ToLowerInvariant();
+                if (string.IsNullOrEmpty(path)) path = "/";
+
                 if (req.HttpMethod == "GET" && path == "/api/fingerprint/status")
                 {
                     WriteJson(res, 200, manager.GetStatus(true));

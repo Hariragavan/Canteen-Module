@@ -106,6 +106,18 @@ const FingerprintSchema = new mongoose.Schema(
       type: String,
       default: 'ZKFINGER_V10',
     },
+    encrypted_template: {
+      type: String,
+      default: '',
+    },
+    template_format: {
+      type: String,
+      default: 'ZKFINGER_V10',
+    },
+    sdk_version: {
+      type: String,
+      default: 'ZKFinger V10.0',
+    },
     imageWidth: {
       type: Number,
       default: 300,
@@ -116,7 +128,7 @@ const FingerprintSchema = new mongoose.Schema(
     },
     biometricVersion: {
       type: String,
-      default: 'v2-universal',
+      default: 'v3-encrypted',
     },
     isActive: {
       type: Boolean,

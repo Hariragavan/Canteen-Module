@@ -619,6 +619,7 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
               <FingerprintScannerHUD
                 employees={employees}
                 fingerprints={fingerprints}
+                activeMealSlot={activeSlotName}
                 onUserIdentified={handleHUDIdentified}
                 onError={handleHUDError}
               />

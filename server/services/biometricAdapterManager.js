@@ -2,12 +2,13 @@ import http from 'http';
 import https from 'https';
 import fs from 'fs';
 import path from 'path';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { compareTemplatesPureJs } from './isoMinutiaeMatcher.js';
 
 const execFileAsync = promisify(execFile);
 
+const DOTNET_BRIDGE_URL = process.env.ZKTECO_BRIDGE_URL || 'http://127.0.0.1:24009';
 const RD_PORT_START = 11100;
 const RD_PORT_END = 11110;
 const DEFAULT_ZK_URLS = [
@@ -20,6 +21,26 @@ const DEFAULT_ZK_URLS = [
   'http://127.0.0.1:8090',
   'http://127.0.0.1:8088',
 ].filter(Boolean);
+
+let bridgeProcess = null;
+let lastBridgeLaunchAttemptMs = 0;
+const BRIDGE_RELAUNCH_COOLDOWN_MS = 8000;
+
+/**
+ * Verify a base64 string decodes to a binary ZKTeco ZKFinger V10.0 template
+ * (40..2048 bytes, signature "SS2x" at offset 2..4).
+ * Prevents feeding ISO-19794-2/Mantra/legacy strings into native libzkfp.dll C++ calls.
+ */
+export function isValidZkV10Template(b64) {
+  if (!b64 || typeof b64 !== 'string') return false;
+  try {
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.length < 40 || buf.length > 2048) return false;
+    return buf[2] === 0x53 && buf[3] === 0x53 && buf[4] === 0x32;
+  } catch {
+    return false;
+  }
+}
 
 const ZK_DLL_CANDIDATES = [
   process.env.ZKTECO_SDK_DLL,
@@ -283,12 +304,17 @@ public class ZkBridge {
   }
 
   public static string Match(string b1, string b2) {
+    byte[] t1 = Convert.FromBase64String(b1);
+    byte[] t2 = Convert.FromBase64String(b2);
+    if (t1.Length < 40 || t1.Length > 2048 || t2.Length < 40 || t2.Length > 2048 ||
+        t1[2] != (byte)'S' || t1[3] != (byte)'S' || t1[4] != (byte)'2' ||
+        t2[2] != (byte)'S' || t2[3] != (byte)'S' || t2[4] != (byte)'2') {
+      return "{\\"score\\":0}";
+    }
     SetDllDirectory("${escapedDllDir}");
     int initRet = ZKFPM_Init();
     if (initRet != 0 && initRet != 1) return "{\\"score\\":0}";
     IntPtr db = ZKFPM_DBInit();
-    byte[] t1 = Convert.FromBase64String(b1);
-    byte[] t2 = Convert.FromBase64String(b2);
     int score = ZKFPM_DBMatch(db, t1, t1.Length, t2, t2.Length);
     ZKFPM_DBFree(db);
     ZKFPM_Terminate();
@@ -353,8 +379,192 @@ class BiometricAdapterManager {
     }
   }
 
+  async ensureWindowsBridgeRunning() {
+    if (process.platform !== 'win32') return false;
+    const parsed = this.publicSafeUrlParts(DOTNET_BRIDGE_URL);
+    if (!parsed) return false;
+
+    try {
+      const check = await localRequest({ ...parsed, path: `${parsed.basePath}/api/fingerprint/status`, method: 'GET', timeout: 700 });
+      if (check.statusCode === 200) return true;
+    } catch {
+      // bridge not listening yet
+    }
+
+    const now = Date.now();
+    if (now - lastBridgeLaunchAttemptMs < BRIDGE_RELAUNCH_COOLDOWN_MS) return false;
+    lastBridgeLaunchAttemptMs = now;
+
+    const bridgeDir = path.join(process.cwd(), 'hardware-bridge', 'ZKTecoLive20MBridge');
+    const exePath = path.join(bridgeDir, 'bin', 'ZKTecoLive20MBridge.exe');
+    const psScriptPath = path.join(bridgeDir, 'Start-ZkBridge.ps1');
+
+    const waitReady = async () => {
+      for (let i = 0; i < 12; i++) {
+        await new Promise((r) => setTimeout(r, 350));
+        try {
+          const ping = await localRequest({ ...parsed, path: `${parsed.basePath}/api/fingerprint/status`, method: 'GET', timeout: 700 });
+          if (ping.statusCode === 200) return true;
+        } catch {
+          // retry
+        }
+      }
+      return false;
+    };
+
+    try {
+      if (fs.existsSync(exePath)) {
+        bridgeProcess = spawn(exePath, [], { cwd: path.dirname(exePath), stdio: 'ignore', windowsHide: true });
+        bridgeProcess.on('error', () => {
+          bridgeProcess = null;
+        });
+        if (await waitReady()) return true;
+      }
+    } catch {
+      bridgeProcess = null;
+    }
+
+    try {
+      if (fs.existsSync(psScriptPath)) {
+        bridgeProcess = spawn(
+          'powershell.exe',
+          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', psScriptPath, '-Port', String(parsed.port)],
+          { cwd: bridgeDir, stdio: 'ignore', windowsHide: true, detached: true }
+        );
+        bridgeProcess.unref();
+        bridgeProcess.on('error', () => {
+          bridgeProcess = null;
+        });
+        bridgeProcess.on('exit', () => {
+          bridgeProcess = null;
+        });
+        return await waitReady();
+      }
+    } catch {
+      bridgeProcess = null;
+    }
+
+    return false;
+  }
+
+  async callDotNetBridge(endpoint, method = 'GET', payload = null, timeout = 3500) {
+    const parsed = this.publicSafeUrlParts(DOTNET_BRIDGE_URL);
+    if (!parsed) return null;
+
+    const body = payload !== null ? JSON.stringify(payload) : null;
+    const headers = body !== null ? { 'Content-Type': 'application/json' } : {};
+
+    try {
+      const res = await localRequest({ ...parsed, path: `${parsed.basePath}${endpoint}`, method, headers, body, timeout });
+      if (res.statusCode && res.statusCode < 500 && res.data) {
+        return JSON.parse(res.data);
+      }
+    } catch {
+      if (process.platform === 'win32') {
+        const started = await this.ensureWindowsBridgeRunning();
+        if (started) {
+          try {
+            const retryRes = await localRequest({ ...parsed, path: `${parsed.basePath}${endpoint}`, method, headers, body, timeout });
+            if (retryRes.statusCode && retryRes.statusCode < 500 && retryRes.data) {
+              return JSON.parse(retryRes.data);
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  async getBridgeStatus() {
+    const status = await this.callDotNetBridge('/api/fingerprint/status', 'GET', null, 2500);
+    if (status) {
+      if (!status.connected && status.sensorCount > 0) {
+        const connected = await this.callDotNetBridge('/api/fingerprint/connect', 'POST', { deviceIndex: 0 }, 3000);
+        if (connected) return connected;
+      }
+      return status;
+    }
+    return null;
+  }
+
+  async connectBridge(deviceIndex = 0) {
+    return this.callDotNetBridge('/api/fingerprint/connect', 'POST', { deviceIndex }, 3500);
+  }
+
+  async disconnectBridge() {
+    return this.callDotNetBridge('/api/fingerprint/disconnect', 'POST', {}, 2500);
+  }
+
+  async captureBridge(timeout = 10000, quality = 55) {
+    return this.callDotNetBridge('/api/fingerprint/capture', 'POST', { timeout, quality }, timeout + 3500);
+  }
+
+  async enrollBridge(samples) {
+    const valid = Array.isArray(samples) ? samples.filter((s) => isValidZkV10Template(s)) : [];
+    if (valid.length < 3) {
+      return { success: false, errorCode: -5, errorMessage: 'Three valid ZKFinger V10 captures are required for DBMerge.' };
+    }
+    return this.callDotNetBridge('/api/fingerprint/enroll', 'POST', { samples: valid }, 5000);
+  }
+
+  async verifyBridge(probe, candidate, threshold = 55) {
+    if (!isValidZkV10Template(probe) || !isValidZkV10Template(candidate)) {
+      return { isMatch: false, score: 0, engine: 'skipped-non-zk' };
+    }
+    return this.callDotNetBridge('/api/fingerprint/verify', 'POST', { probe, candidate, threshold }, 3000);
+  }
+
+  async identifyBridge(probe, templates, threshold = 55) {
+    if (!isValidZkV10Template(probe)) {
+      return { isMatch: false, score: 0, errorMessage: 'Probe template is not ZKFinger V10 format' };
+    }
+    const validTemplates = Array.isArray(templates)
+      ? templates.filter((t) => isValidZkV10Template(t?.template))
+      : [];
+    if (validTemplates.length === 0) {
+      return { isMatch: false, score: 0, errorMessage: 'No valid ZKFinger V10 templates in gallery' };
+    }
+    return this.callDotNetBridge('/api/fingerprint/identify', 'POST', { probe, templates: validTemplates, threshold }, 4500);
+  }
+
+  async cancelBridge() {
+    return this.callDotNetBridge('/api/fingerprint/cancel', 'POST', {}, 2000);
+  }
+
   async probeZKTeco(config = {}) {
-    // 1a. Probe ZKBioOnline / Custom ZK HTTP Bridge URLs
+    // 1a. Probe dedicated C# .NET Windows Hardware Bridge (port 24009)
+    // Skip default loopback bridge only if caller explicitly passes a different test mock URL on non-standard port
+    const customMockTest = Boolean(config.zkAgentUrl && !/24008|24009/.test(config.zkAgentUrl));
+    if (!customMockTest && process.platform === 'win32') {
+      const bridgeStatus = await this.getBridgeStatus();
+      if (bridgeStatus) {
+        this.lastZkBridgeStatus = bridgeStatus;
+        if (bridgeStatus.connected) {
+          return {
+            id: 'zkteco-dotnet-bridge:24009',
+            adapterType: 'zkteco-live20m',
+            isConnected: true,
+            make: 'ZKTeco',
+            model: bridgeStatus.deviceName || 'Live20M',
+            serialNo: bridgeStatus.serialNumber || '',
+            firmware: bridgeStatus.firmwareVersion || 'ZKFinger V10.0',
+            port: 24009,
+            protocol: 'ZKTeco C# .NET Windows Bridge (libzkfpcsharp)',
+            templateFormat: 'ZKFINGER_V10',
+            width: bridgeStatus.width || 300,
+            height: bridgeStatus.height || 400,
+            supportsLiveness: true,
+            supportsOnboardStorage: true,
+            capacity: 2000,
+            meta: { dotnetBridge: true },
+          };
+        }
+      }
+    }
+
+    // 1b. Probe ZKBioOnline / Custom ZK HTTP Bridge URLs
     const candidateUrls = [config.zkAgentUrl, ...DEFAULT_ZK_URLS].filter(Boolean);
     const seen = new Set();
 
@@ -425,8 +635,11 @@ class BiometricAdapterManager {
       }
     }
 
-    // 1b. Probe Windows libzkfp.dll SDK if installed locally
-    const sdkInfo = await runZkWindowsSdkAction('info');
+    // 1c. Probe Windows libzkfp.dll SDK if C# bridge is not active
+    let sdkInfo = null;
+    if (!this.lastZkBridgeStatus || customMockTest) {
+      sdkInfo = await runZkWindowsSdkAction('info');
+    }
     this.lastZkSdkDiagnostic = sdkInfo || { dllPath: findLocalZkDll() };
     if (sdkInfo && sdkInfo.connected) {
       return {
@@ -648,8 +861,15 @@ class BiometricAdapterManager {
 
   async getWindowsHardwareHint() {
     const sdk = this.lastZkSdkDiagnostic || {};
+    const bridge = this.lastZkBridgeStatus || null;
     const usb = await detectWindowsZkUsbHardware();
 
+    if (bridge && !bridge.connected && bridge.errorMessage) {
+      if (usb) {
+        return `ZKTeco USB detected (${usb.Name || usb.DeviceID}), C# Windows Bridge reported: ${bridge.errorMessage}`;
+      }
+      return bridge.errorMessage;
+    }
     if (sdk.count > 0 && sdk.openError) {
       return `ZKTeco sensor found by SDK (${sdk.dllPath}), but ZKFPM_OpenDevice(0) returned handle busy/locked. Close ZKBioOnline/ZKTime or stop competing services, or connect via the active ZKBioOnline HTTP port.`;
     }
@@ -696,7 +916,31 @@ class BiometricAdapterManager {
 
     // 1. ZKTeco Live20M Adapter
     if (device.adapterType === 'zkteco-live20m') {
-      // If using HTTP ZKBioOnline bridge
+      // 1a. Dedicated C# .NET Windows Hardware Bridge (port 24009)
+      if (device.meta?.dotnetBridge) {
+        const bCap = await this.captureBridge(timeout, quality);
+        if (bCap) {
+          return {
+            success: Boolean(bCap.success),
+            errorCode: Number(bCap.errorCode ?? (bCap.success ? 0 : -8)),
+            errorDescription: bCap.errorMessage || (bCap.success ? 'Capture successful' : 'Capture failed'),
+            make: 'ZKTeco',
+            model: bCap.deviceName || device.model || 'Live20M',
+            serialNo: bCap.serialNumber || device.serialNo || '',
+            adapterType: 'zkteco-live20m',
+            templateFormat: 'ZKFINGER_V10',
+            template: bCap.template || '',
+            isoTemplate: bCap.template || '',
+            bitmapData: bCap.bitmapData || '',
+            imageWidth: bCap.width || 300,
+            imageHeight: bCap.height || 400,
+            quality: Number(bCap.quality || 0),
+            livenessPassed: bCap.livenessPassed !== false,
+          };
+        }
+      }
+
+      // 1b. HTTP ZKBioOnline bridge
       if (device.meta?.baseUrl) {
         const parsed = this.publicSafeUrlParts(device.meta.baseUrl);
         if (parsed) {
@@ -929,8 +1173,19 @@ class BiometricAdapterManager {
       return localResult;
     }
 
-    // ZKTeco Native ZKFinger V10.0 SDK Matching
-    if (adapterHint === 'zkteco-live20m' || adapterHint === 'auto') {
+    // ZKTeco Native C# Bridge / ZKFinger V10.0 SDK Matching (ONLY for valid ZKFinger V10 templates)
+    if ((adapterHint === 'zkteco-live20m' || adapterHint === 'auto') &&
+        isValidZkV10Template(probe) &&
+        isValidZkV10Template(candidate)) {
+      const bridgeMatch = await this.verifyBridge(probe, candidate, threshold);
+      if (bridgeMatch && typeof bridgeMatch.score === 'number' && !bridgeMatch.errorMessage) {
+        return {
+          isMatch: Boolean(bridgeMatch.isMatch),
+          score: bridgeMatch.score,
+          engine: bridgeMatch.engine || 'zkfp2.DBMatch',
+        };
+      }
+
       const sdkMatch = await runZkWindowsSdkAction('match', { probe, candidate });
       if (sdkMatch && typeof sdkMatch.score === 'number') {
         return {
