@@ -192,8 +192,11 @@ async function runZkWindowsSdkAction(action, payload = {}) {
   const dllPath = findLocalZkDll();
   if (!dllPath) return null;
 
+  const ps32 = 'C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const dllDir = path.dirname(dllPath);
   const psExe = getPowerShellExeForDll(dllPath);
   const escapedDll = dllPath.replace(/\\/g, '\\\\');
+  const escapedDllDir = dllDir.replace(/\\/g, '\\\\');
   const script = `
 $ErrorActionPreference = "Stop"
 $code = @"
@@ -202,6 +205,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 
 public class ZkBridge {
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern bool SetDllDirectory(string lpPathName);
+
   [DllImport("${escapedDll}", CallingConvention = CallingConvention.StdCall)]
   public static extern int ZKFPM_Init();
 
@@ -233,6 +239,7 @@ public class ZkBridge {
   public static extern int ZKFPM_DBMatch(IntPtr hDBCache, byte[] fpTemplate1, int cbTemplate1, byte[] fpTemplate2, int cbTemplate2);
 
   public static string Info() {
+    SetDllDirectory("${escapedDllDir}");
     int initRet = ZKFPM_Init();
     if (initRet != 0 && initRet != 1) return "{\\"connected\\":false,\\"initCode\\":" + initRet + "}";
     int count = ZKFPM_GetDeviceCount();
@@ -247,6 +254,7 @@ public class ZkBridge {
   }
 
   public static string Capture(int timeoutMs) {
+    SetDllDirectory("${escapedDllDir}");
     int initRet = ZKFPM_Init();
     if (initRet != 0 && initRet != 1) return "{\\"success\\":false,\\"errorDescription\\":\\"ZKFinger Init failed\\"}";
     IntPtr dev = ZKFPM_OpenDevice(0);
@@ -275,6 +283,7 @@ public class ZkBridge {
   }
 
   public static string Match(string b1, string b2) {
+    SetDllDirectory("${escapedDllDir}");
     int initRet = ZKFPM_Init();
     if (initRet != 0 && initRet != 1) return "{\\"score\\":0}";
     IntPtr db = ZKFPM_DBInit();
@@ -304,13 +313,20 @@ Add-Type -TypeDefinition $code -Language CSharp
 
   return withZkSdkLock(async () => {
     try {
+      const execEnv = {
+        ...process.env,
+        PATH: `${dllDir};${process.env.PATH || ''}`,
+      };
       const { stdout } = await execFileAsync(psExe, ['-NoProfile', '-NonInteractive', '-Command', `${script}\n${invoke}`], {
+        cwd: dllDir,
+        env: execEnv,
         timeout: (payload.timeout || 10000) + 5000,
       });
-      return JSON.parse(String(stdout || '{}').trim());
+      const parsed = JSON.parse(String(stdout || '{}').trim());
+      return { ...parsed, dllPath, psArch: psExe === ps32 ? 'x86' : 'x64' };
     } catch (err) {
       console.warn('[BiometricAdapterManager] Windows ZKFinger SDK call failed:', err.message);
-      return null;
+      return { connected: false, dllPath, execError: err.message };
     }
   });
 }
@@ -351,11 +367,15 @@ class BiometricAdapterManager {
       const probePaths = [
         `${parsed.basePath}/ZKBIOOnline/info`,
         `${parsed.basePath}/zkbioonline/info`,
+        `${parsed.basePath}/ZKBIOOnline/Version`,
+        `${parsed.basePath}/zkbioonline/Version`,
         `${parsed.basePath}/ZKBIOOnline/fingerprint/status`,
         `${parsed.basePath}/zkbioonline/fingerprint/status`,
         `${parsed.basePath}/ZKBIOOnline/fingerprint/getDeviceCount`,
         `${parsed.basePath}/zkbioonline/fingerprint/getDeviceCount`,
-        `${parsed.basePath}/ZKBIOOnline/Version`,
+        `${parsed.basePath}/ZKBIOOnline/fingerprint/getVersion`,
+        `${parsed.basePath}/ZKBIOOnline/fingerprint/cancelCapture`,
+        `${parsed.basePath}/zkbioonline/fingerprint/cancelCapture`,
         `${parsed.basePath}/api/v1/fingerprint/status`,
         `${parsed.basePath}/fingerprint/status`,
         `${parsed.basePath}/info`,
@@ -407,6 +427,7 @@ class BiometricAdapterManager {
 
     // 1b. Probe Windows libzkfp.dll SDK if installed locally
     const sdkInfo = await runZkWindowsSdkAction('info');
+    this.lastZkSdkDiagnostic = sdkInfo || { dllPath: findLocalZkDll() };
     if (sdkInfo && sdkInfo.connected) {
       return {
         id: 'zkteco-sdk:usb0',
@@ -415,7 +436,7 @@ class BiometricAdapterManager {
         make: 'ZKTeco',
         model: 'Live20M',
         serialNo: 'USB-Direct',
-        firmware: 'ZKFinger V10.0 SDK',
+        firmware: `ZKFinger V10.0 SDK (${sdkInfo.psArch || 'native'})`,
         port: 'USB',
         protocol: 'ZKFinger V10.0 Native USB SDK',
         templateFormat: 'ZKFINGER_V10',
@@ -626,9 +647,23 @@ class BiometricAdapterManager {
   }
 
   async getWindowsHardwareHint() {
+    const sdk = this.lastZkSdkDiagnostic || {};
     const usb = await detectWindowsZkUsbHardware();
+
+    if (sdk.count > 0 && sdk.openError) {
+      return `ZKTeco sensor found by SDK (${sdk.dllPath}), but ZKFPM_OpenDevice(0) returned handle busy/locked. Close ZKBioOnline/ZKTime or stop competing services, or connect via the active ZKBioOnline HTTP port.`;
+    }
+    if (sdk.execError) {
+      return `ZKTeco DLL found (${sdk.dllPath} [${sdk.psArch || '?'}]), but SDK execution failed: ${sdk.execError}`;
+    }
+    if (typeof sdk.initCode === 'number' && sdk.initCode !== 0 && sdk.initCode !== 1) {
+      return `ZKTeco DLL loaded (${sdk.dllPath}), but ZKFPM_Init() returned error code ${sdk.initCode}. Verify ZKTeco USB drivers are installed.`;
+    }
     if (usb) {
-      return `ZKTeco USB device detected in Windows (${usb.Name || usb.DeviceID}), but ZKFinger SDK (libzkfp.dll) or ZKBioOnline Bridge service is not responding. Ensure ZKBioOnline service is running or ZKFinger V10.0 SDK is installed.`;
+      if (!sdk.dllPath) {
+        return `ZKTeco USB device detected in Windows (${usb.Name || usb.DeviceID}), but libzkfp.dll was not found and no ZKBioOnline HTTP bridge responded (ports 24008/24308/22001/8090).`;
+      }
+      return `ZKTeco USB device detected (${usb.Name || usb.DeviceID}) and DLL found (${sdk.dllPath}), but ZKFPM_GetDeviceCount() returned 0. Re-plug USB or install the ZKTeco ZKFinger USB driver.`;
     }
     return null;
   }

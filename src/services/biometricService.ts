@@ -267,13 +267,32 @@ class BiometricService {
       }
     }
 
-    // 2. Direct browser probe to local ZKTeco ZKBioOnline Bridge URLs (HTTP)
+    // 2. Direct browser probe to local ZKTeco ZKBioOnline Bridge URLs (HTTP / HTTPS)
     const zkCandidates = Array.from(
-      new Set([this.config.zkAgentUrl, 'http://127.0.0.1:24008', 'http://127.0.0.1:22001', 'http://127.0.0.1:8090'].filter(Boolean))
+      new Set(
+        [
+          this.config.zkAgentUrl,
+          'http://127.0.0.1:24008',
+          'https://127.0.0.1:24008',
+          'https://127.0.0.1:24308',
+          'http://127.0.0.1:22001',
+          'https://127.0.0.1:22001',
+          'http://127.0.0.1:8090',
+        ].filter(Boolean)
+      )
     );
     for (const rawUrl of zkCandidates) {
       const cleanBase = rawUrl.replace(/\/+$/, '');
-      for (const path of ['/ZKBIOOnline/info', '/zkbioonline/info', '/api/v1/fingerprint/status', '/info']) {
+      for (const path of [
+        '/ZKBIOOnline/info',
+        '/zkbioonline/info',
+        '/ZKBIOOnline/Version',
+        '/ZKBIOOnline/fingerprint/status',
+        '/ZKBIOOnline/fingerprint/getDeviceCount',
+        '/ZKBIOOnline/fingerprint/cancelCapture',
+        '/api/v1/fingerprint/status',
+        '/info',
+      ]) {
         try {
           const r = await fetchWithTimeout(`${cleanBase}${path}`, {}, 900);
           if (r.ok) {
