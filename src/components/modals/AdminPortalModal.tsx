@@ -625,7 +625,7 @@ const FaceEnrollmentCard: React.FC<FaceEnrollmentCardProps> = ({
     const canvas = document.createElement('canvas');
     canvas.width = videoRef.current.videoWidth || 640;
     canvas.height = videoRef.current.videoHeight || 480;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
 
     // Mirror horizontally to match preview

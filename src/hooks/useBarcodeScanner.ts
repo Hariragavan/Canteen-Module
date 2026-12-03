@@ -44,6 +44,11 @@ export function useBarcodeScanner({
     if (!enabled) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Guard against browser autofill / synthetic events where e.key is undefined
+      if (!e.key || typeof e.key !== 'string') {
+        return;
+      }
+
       // Ignore modifier keys like Shift, Control, Alt, Meta
       if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Tab'].includes(e.key)) {
         return;

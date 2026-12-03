@@ -13,8 +13,19 @@ import { biometricAdapterManager } from '../services/biometricAdapterManager.js'
 
 const router = Router();
 
-// Ensure DB is connected (vital for serverless cold starts on Vercel)
+// Ensure DB is connected (skip blocking local hardware discovery/capture routes when DB is offline/connecting)
 router.use(async (req, res, next) => {
+  const isHardwareHotPath =
+    req.path === '/biometric/devices' ||
+    req.path === '/biometric/capture' ||
+    req.path === '/mantra/info' ||
+    req.path === '/mantra/capture';
+
+  if (isHardwareHotPath) {
+    connectDB().catch(() => {});
+    return next();
+  }
+
   try {
     await connectDB();
   } catch {
@@ -629,10 +640,15 @@ router.get('/biometric/devices', async (req, res) => {
   try {
     const cfg = await getActiveBiometricConfig();
     const devices = await biometricAdapterManager.discoverAll(cfg);
+    let hintError;
+    if (devices.length === 0) {
+      hintError = await biometricAdapterManager.getWindowsHardwareHint();
+    }
     res.json({
       devices,
       activeDevice: devices[0] || null,
       config: cfg,
+      ...(hintError ? { error: hintError } : {}),
     });
   } catch (error) {
     res.status(500).json({ devices: [], activeDevice: null, error: error.message });

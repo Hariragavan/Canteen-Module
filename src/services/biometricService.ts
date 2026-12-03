@@ -54,6 +54,8 @@ class BiometricService {
   private config: BiometricSensorConfig = { ...DEFAULT_CONFIG };
   private cachedDevices: BiometricDeviceInfo[] = [];
   private lastCheckTime = 0;
+  private clientLoopbackServerUrl: string | null = null;
+  private clientDirectZkBridgeUrl: string | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -180,7 +182,25 @@ class BiometricService {
     if (res.config) {
       this.config = { ...this.config, ...res.config };
     }
-    this.cachedDevices = res.devices || [];
+    let foundDevices = res.devices || [];
+    let discoveredError = res.error;
+    this.clientLoopbackServerUrl = null;
+    this.clientDirectZkBridgeUrl = null;
+
+    // Fallback: If remote/Vercel backend saw 0 local USB devices, probe kiosk PC loopback directly
+    if (foundDevices.length === 0 && typeof window !== 'undefined') {
+      const loopback = await this.probeClientLoopbackHardware();
+      if (loopback.devices.length > 0) {
+        foundDevices = loopback.devices;
+        this.clientLoopbackServerUrl = loopback.localServerUrl || null;
+        this.clientDirectZkBridgeUrl = loopback.directZkUrl || null;
+        discoveredError = undefined;
+      } else if (loopback.error && !discoveredError) {
+        discoveredError = loopback.error;
+      }
+    }
+
+    this.cachedDevices = foundDevices;
     this.lastCheckTime = now;
 
     if (this.cachedDevices.length > 0) {
@@ -200,9 +220,98 @@ class BiometricService {
       serialNo: 'Disconnected',
       width: 300,
       height: 400,
-      error: res.error || 'No fingerprint sensor detected. Plug in USB/UART scanner or check Diagnostics.',
+      error: discoveredError || 'No fingerprint sensor detected. Plug in USB/UART scanner or check Diagnostics.',
     };
     return { devices: [], activeDevice: offlineDevice };
+  }
+
+  private async probeClientLoopbackHardware(): Promise<{
+    devices: BiometricDeviceInfo[];
+    localServerUrl?: string;
+    directZkUrl?: string;
+    error?: string;
+  }> {
+    const fetchWithTimeout = async (url: string, init: RequestInit = {}, ms = 1200) => {
+      const controller = new AbortController();
+      const id = setTimeout(() => controller.abort(), ms);
+      try {
+        return await fetch(url, { ...init, signal: controller.signal, cache: 'no-store' });
+      } finally {
+        clearTimeout(id);
+      }
+    };
+
+    // 1. Check if a local kiosk hardware backend (server/index.js) is running on 127.0.0.1:5000
+    // Skip when already browsing the same host's local backend/Vite proxy (ports 5000/5173/4173)
+    const isSameLocalHost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost') &&
+      ['5000', '5173', '4173'].includes(window.location.port);
+
+    if (!isSameLocalHost) {
+      for (const base of ['http://127.0.0.1:5000', 'http://localhost:5000']) {
+        try {
+          const r = await fetchWithTimeout(`${base}/api/biometric/devices`, {}, 1500);
+          if (r.ok) {
+            const json = await r.json();
+            if (Array.isArray(json.devices) && json.devices.length > 0) {
+              return { devices: json.devices, localServerUrl: base };
+            }
+            if (json.error) {
+              return { devices: [], error: json.error };
+            }
+          }
+        } catch {
+          // Local 5000 backend not running on client
+        }
+      }
+    }
+
+    // 2. Direct browser probe to local ZKTeco ZKBioOnline Bridge URLs (HTTP)
+    const zkCandidates = Array.from(
+      new Set([this.config.zkAgentUrl, 'http://127.0.0.1:24008', 'http://127.0.0.1:22001', 'http://127.0.0.1:8090'].filter(Boolean))
+    );
+    for (const rawUrl of zkCandidates) {
+      const cleanBase = rawUrl.replace(/\/+$/, '');
+      for (const path of ['/ZKBIOOnline/info', '/zkbioonline/info', '/api/v1/fingerprint/status', '/info']) {
+        try {
+          const r = await fetchWithTimeout(`${cleanBase}${path}`, {}, 900);
+          if (r.ok) {
+            const text = await r.text();
+            if (text && !/^\s*<!doctype|^\s*<html/i.test(text)) {
+              let parsed: any = {};
+              try {
+                parsed = JSON.parse(text);
+              } catch {
+                // ignore
+              }
+              return {
+                devices: [
+                  {
+                    id: `zkteco-client:${cleanBase}`,
+                    adapterType: 'zkteco-live20m',
+                    isConnected: true,
+                    make: 'ZKTeco',
+                    model: parsed.model || 'Live20M',
+                    serialNo: parsed.serialNo || parsed.sn || 'USB-Bridge',
+                    protocol: 'ZKTeco Browser Loopback Bridge',
+                    templateFormat: 'ZKFINGER_V10',
+                    width: 300,
+                    height: 400,
+                    supportsLiveness: true,
+                  },
+                ],
+                directZkUrl: cleanBase,
+              };
+            }
+          }
+        } catch {
+          // ignore offline port
+        }
+      }
+    }
+
+    return { devices: [] };
   }
 
   public async checkDevice(force = false): Promise<BiometricDeviceInfo> {
@@ -218,11 +327,65 @@ class BiometricService {
       return this.simulateCapture(quality);
     }
 
-    const res = await apiClient.captureBiometricFingerprint({
-      quality,
-      timeout: timeout * 1000,
-      preferredAdapter: this.config.preferredAdapter,
-    });
+    let res: any;
+    if (this.clientLoopbackServerUrl) {
+      try {
+        const r = await fetch(`${this.clientLoopbackServerUrl}/api/biometric/capture`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            quality,
+            timeout: timeout * 1000,
+            preferredAdapter: this.config.preferredAdapter,
+          }),
+          cache: 'no-store',
+        });
+        if (r.ok) res = await r.json();
+      } catch {
+        // fall through to standard endpoint
+      }
+    } else if (this.clientDirectZkBridgeUrl) {
+      for (const capPath of ['/ZKBIOOnline/fingerprint/beginCapture', '/zkbioonline/fingerprint/beginCapture', '/api/v1/fingerprint/capture', '/fingerprint/capture']) {
+        try {
+          const r = await fetch(`${this.clientDirectZkBridgeUrl}${capPath}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ timeout: timeout * 1000, quality, format: 'ZKFINGER_V10', liveness: Boolean(this.config.enableLivenessCheck) }),
+            cache: 'no-store',
+          });
+          if (r.ok) {
+            const json = await r.json();
+            const tpl = json.template || json.fpTemplate || json.isoTemplate || json.data?.template || '';
+            const ok = Boolean(tpl) && (json.ret === 0 || json.success === true || json.code === 0);
+            res = {
+              success: ok,
+              errorCode: ok ? 0 : json.ret ?? -1,
+              errorDescription: json.message || (ok ? 'Live20M Capture Successful' : 'Capture failed'),
+              make: 'ZKTeco',
+              model: 'Live20M',
+              adapterType: 'zkteco-live20m',
+              templateFormat: 'ZKFINGER_V10',
+              template: tpl,
+              isoTemplate: tpl,
+              bitmapData: json.bitmapData || json.image || '',
+              quality: Number(json.quality || 85),
+              livenessPassed: json.livenessPassed !== false,
+            };
+            break;
+          }
+        } catch {
+          // try next path
+        }
+      }
+    }
+
+    if (!res) {
+      res = await apiClient.captureBiometricFingerprint({
+        quality,
+        timeout: timeout * 1000,
+        preferredAdapter: this.config.preferredAdapter,
+      });
+    }
 
     if (res && res.success) {
       const tpl = res.template || res.isoTemplate || '';

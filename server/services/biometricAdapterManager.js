@@ -1,6 +1,7 @@
 import http from 'http';
 import https from 'https';
 import fs from 'fs';
+import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { compareTemplatesPureJs } from './isoMinutiaeMatcher.js';
@@ -12,8 +13,12 @@ const RD_PORT_END = 11110;
 const DEFAULT_ZK_URLS = [
   process.env.ZKTECO_AGENT_URL,
   'http://127.0.0.1:24008',
+  'https://127.0.0.1:24008',
+  'https://127.0.0.1:24308',
   'http://127.0.0.1:22001',
+  'https://127.0.0.1:22001',
   'http://127.0.0.1:8090',
+  'http://127.0.0.1:8088',
 ].filter(Boolean);
 
 const ZK_DLL_CANDIDATES = [
@@ -22,8 +27,24 @@ const ZK_DLL_CANDIDATES = [
   'C:\\Windows\\SysWOW64\\libzkfp.dll',
   'C:\\Program Files\\ZKTeco\\ZKFinger SDK\\libzkfp.dll',
   'C:\\Program Files (x86)\\ZKTeco\\ZKFinger SDK\\libzkfp.dll',
+  'C:\\Program Files\\ZKTeco\\ZKFinger SDK\\x64\\libzkfp.dll',
+  'C:\\Program Files (x86)\\ZKTeco\\ZKFinger SDK\\x86\\libzkfp.dll',
+  'C:\\Program Files (x86)\\ZKTeco\\ZKFinger SDK\\C#\\lib\\x86\\libzkfp.dll',
+  'C:\\Program Files (x86)\\ZKTeco\\ZKFinger SDK\\C#\\lib\\x64\\libzkfp.dll',
+  'C:\\ZKTeco\\libzkfp.dll',
   'C:\\Windows\\System32\\zkfp.dll',
+  'C:\\Windows\\SysWOW64\\zkfp.dll',
+  path.join(process.cwd(), 'bin', 'libzkfp.dll'),
+  path.join(process.cwd(), 'server', 'bin', 'libzkfp.dll'),
 ].filter(Boolean);
+
+// Serialize native libzkfp.dll calls so OpenDevice/CloseDevice never collide
+let zkSdkLock = Promise.resolve();
+function withZkSdkLock(fn) {
+  const run = zkSdkLock.then(fn, fn);
+  zkSdkLock = run.catch(() => {});
+  return run;
+}
 
 /**
  * Low-level HTTP/HTTPS request helper for local loopback hardware agents
@@ -65,6 +86,27 @@ function localRequest({ protocol = 'http', hostname = '127.0.0.1', port, path = 
   });
 }
 
+function findDllInDir(dir, depth = 0) {
+  if (depth > 3 || !dir || !fs.existsSync(dir)) return null;
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isFile() && /^(libzkfp|zkfp)\.dll$/i.test(entry.name)) {
+        return path.join(dir, entry.name);
+      }
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        const found = findDllInDir(path.join(dir, entry.name), depth + 1);
+        if (found) return found;
+      }
+    }
+  } catch {
+    // ignore permission errors
+  }
+  return null;
+}
+
 function findLocalZkDll() {
   if (process.platform !== 'win32') return null;
   for (const p of ZK_DLL_CANDIDATES) {
@@ -74,7 +116,72 @@ function findLocalZkDll() {
       // ignore
     }
   }
+  // Search ZKTeco installation directories if installed in custom subfolder
+  for (const baseDir of [
+    'C:\\Program Files\\ZKTeco',
+    'C:\\Program Files (x86)\\ZKTeco',
+    'C:\\Program Files (x86)\\ZKBioOnline',
+    'C:\\Program Files\\ZKBioOnline',
+    'C:\\ZKTeco',
+  ]) {
+    const found = findDllInDir(baseDir, 0);
+    if (found) return found;
+  }
   return null;
+}
+
+/**
+ * Inspect Windows PE header of DLL to select matching 32-bit (SysWOW64) vs 64-bit PowerShell host.
+ * Prevents System.BadImageFormatException when loading 32-bit libzkfp.dll on 64-bit Windows.
+ */
+function getPowerShellExeForDll(dllPath) {
+  try {
+    const fd = fs.openSync(dllPath, 'r');
+    const buf = Buffer.alloc(512);
+    fs.readSync(fd, buf, 0, 512, 0);
+    fs.closeSync(fd);
+    if (buf[0] === 0x4d && buf[1] === 0x5a) {
+      const peOffset = buf.readUInt32LE(0x3c);
+      if (peOffset + 6 < buf.length && buf.toString('ascii', peOffset, peOffset + 4) === 'PE\0\0') {
+        const machine = buf.readUInt16LE(peOffset + 4);
+        if (machine === 0x014c) {
+          const ps32 = 'C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe';
+          if (fs.existsSync(ps32)) return ps32;
+        }
+      }
+    }
+  } catch {
+    if (/syswow64|\(x86\)|\\x86\\/i.test(dllPath)) {
+      const ps32 = 'C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe';
+      if (fs.existsSync(ps32)) return ps32;
+    }
+  }
+  return 'powershell.exe';
+}
+
+/**
+ * Check Windows Device Manager USB registry/PnP for physically connected ZKTeco hardware (VID_1B55)
+ * when bridge/SDK is unavailable, so we can report accurate hardware diagnostics.
+ */
+let cachedUsbPnPCheck = { ts: 0, info: null };
+async function detectWindowsZkUsbHardware() {
+  if (process.platform !== 'win32') return null;
+  const now = Date.now();
+  if (now - cachedUsbPnPCheck.ts < 8000) return cachedUsbPnPCheck.info;
+
+  try {
+    const cmd = `Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.DeviceID -match 'VID_1B55' -or $_.Name -match 'ZKTeco|Live20|SLK20|ZK9500|ZK4500|ZKFinger' } | Select-Object -First 1 -Property Name,DeviceID,Status | ConvertTo-Json -Compress`;
+    const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], {
+      timeout: 3500,
+    });
+    const txt = String(stdout || '').trim();
+    const info = txt ? JSON.parse(txt) : null;
+    cachedUsbPnPCheck = { ts: now, info };
+    return info;
+  } catch {
+    cachedUsbPnPCheck = { ts: now, info: null };
+    return null;
+  }
 }
 
 /**
@@ -85,6 +192,7 @@ async function runZkWindowsSdkAction(action, payload = {}) {
   const dllPath = findLocalZkDll();
   if (!dllPath) return null;
 
+  const psExe = getPowerShellExeForDll(dllPath);
   const escapedDll = dllPath.replace(/\\/g, '\\\\');
   const script = `
 $ErrorActionPreference = "Stop"
@@ -125,11 +233,12 @@ public class ZkBridge {
   public static extern int ZKFPM_DBMatch(IntPtr hDBCache, byte[] fpTemplate1, int cbTemplate1, byte[] fpTemplate2, int cbTemplate2);
 
   public static string Info() {
-    if (ZKFPM_Init() != 0) return "{\\"connected\\":false}";
+    int initRet = ZKFPM_Init();
+    if (initRet != 0 && initRet != 1) return "{\\"connected\\":false,\\"initCode\\":" + initRet + "}";
     int count = ZKFPM_GetDeviceCount();
-    if (count <= 0) { ZKFPM_Terminate(); return "{\\"connected\\":false}"; }
+    if (count <= 0) { ZKFPM_Terminate(); return "{\\"connected\\":false,\\"count\\":0}"; }
     IntPtr dev = ZKFPM_OpenDevice(0);
-    if (dev == IntPtr.Zero) { ZKFPM_Terminate(); return "{\\"connected\\":false}"; }
+    if (dev == IntPtr.Zero) { ZKFPM_Terminate(); return "{\\"connected\\":false,\\"count\\":" + count + ",\\"openError\\":true}"; }
     int w = 300, h = 400, dpi = 500;
     ZKFPM_GetCaptureParamsEx(dev, ref w, ref h, ref dpi);
     ZKFPM_CloseDevice(dev);
@@ -138,9 +247,10 @@ public class ZkBridge {
   }
 
   public static string Capture(int timeoutMs) {
-    if (ZKFPM_Init() != 0) return "{\\"success\\":false,\\"errorDescription\\":\\"ZKFinger Init failed\\"}";
+    int initRet = ZKFPM_Init();
+    if (initRet != 0 && initRet != 1) return "{\\"success\\":false,\\"errorDescription\\":\\"ZKFinger Init failed\\"}";
     IntPtr dev = ZKFPM_OpenDevice(0);
-    if (dev == IntPtr.Zero) { ZKFPM_Terminate(); return "{\\"success\\":false,\\"errorDescription\\":\\"ZKTeco Live20M device not found\\"}"; }
+    if (dev == IntPtr.Zero) { ZKFPM_Terminate(); return "{\\"success\\":false,\\"errorDescription\\":\\"ZKTeco Live20M device not found or busy\\"}"; }
     int w = 300, h = 400, dpi = 500;
     ZKFPM_GetCaptureParamsEx(dev, ref w, ref h, ref dpi);
     byte[] img = new byte[w * h];
@@ -165,7 +275,8 @@ public class ZkBridge {
   }
 
   public static string Match(string b1, string b2) {
-    if (ZKFPM_Init() != 0) return "{\\"score\\":0}";
+    int initRet = ZKFPM_Init();
+    if (initRet != 0 && initRet != 1) return "{\\"score\\":0}";
     IntPtr db = ZKFPM_DBInit();
     byte[] t1 = Convert.FromBase64String(b1);
     byte[] t2 = Convert.FromBase64String(b2);
@@ -191,15 +302,17 @@ Add-Type -TypeDefinition $code -Language CSharp
     invoke = `[ZkBridge]::Match("${s1}", "${s2}")`;
   }
 
-  try {
-    const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `${script}\n${invoke}`], {
-      timeout: (payload.timeout || 10000) + 5000,
-    });
-    return JSON.parse(String(stdout || '{}').trim());
-  } catch (err) {
-    console.warn('[BiometricAdapterManager] Windows ZKFinger SDK call failed:', err.message);
-    return null;
-  }
+  return withZkSdkLock(async () => {
+    try {
+      const { stdout } = await execFileAsync(psExe, ['-NoProfile', '-NonInteractive', '-Command', `${script}\n${invoke}`], {
+        timeout: (payload.timeout || 10000) + 5000,
+      });
+      return JSON.parse(String(stdout || '{}').trim());
+    } catch (err) {
+      console.warn('[BiometricAdapterManager] Windows ZKFinger SDK call failed:', err.message);
+      return null;
+    }
+  });
 }
 
 class BiometricAdapterManager {
@@ -237,6 +350,12 @@ class BiometricAdapterManager {
 
       const probePaths = [
         `${parsed.basePath}/ZKBIOOnline/info`,
+        `${parsed.basePath}/zkbioonline/info`,
+        `${parsed.basePath}/ZKBIOOnline/fingerprint/status`,
+        `${parsed.basePath}/zkbioonline/fingerprint/status`,
+        `${parsed.basePath}/ZKBIOOnline/fingerprint/getDeviceCount`,
+        `${parsed.basePath}/zkbioonline/fingerprint/getDeviceCount`,
+        `${parsed.basePath}/ZKBIOOnline/Version`,
         `${parsed.basePath}/api/v1/fingerprint/status`,
         `${parsed.basePath}/fingerprint/status`,
         `${parsed.basePath}/info`,
@@ -245,12 +364,21 @@ class BiometricAdapterManager {
       for (const p of probePaths) {
         try {
           const res = await localRequest({ ...parsed, path: p, method: 'GET', timeout: 1000 });
-          if (res.statusCode && res.statusCode < 500 && res.data) {
+          if (
+            res.statusCode &&
+            res.statusCode >= 200 &&
+            res.statusCode < 400 &&
+            res.data &&
+            !/^\s*<!doctype|^\s*<html/i.test(res.data)
+          ) {
             let parsedJson = {};
             try {
               parsedJson = JSON.parse(res.data);
             } catch {
               // ignore non-json banner
+            }
+            if (parsedJson.count === 0 || parsedJson.deviceCount === 0 || parsedJson.connected === false) {
+              continue;
             }
             return {
               id: `zkteco-bridge:${parsed.port}`,
@@ -261,7 +389,7 @@ class BiometricAdapterManager {
               serialNo: parsedJson.serialNo || parsedJson.sn || 'USB-Bridge',
               firmware: parsedJson.firmware || 'ZKFinger V10.0',
               port: parsed.port,
-              protocol: 'ZKTeco ZKBioOnline HTTP Bridge',
+              protocol: `ZKTeco ZKBioOnline (${parsed.protocol.toUpperCase()} Bridge)`,
               templateFormat: 'ZKFINGER_V10',
               width: 300,
               height: 400,
@@ -365,7 +493,8 @@ class BiometricAdapterManager {
             let model = rdInfo;
             let serialNo = '';
 
-            if (/mantra/i.test(rdInfo)) make = 'Mantra';
+            if (/zkteco|live20|slk20|\bzk\b/i.test(rdInfo)) make = 'ZKTeco';
+            else if (/mantra/i.test(rdInfo)) make = 'Mantra';
             else if (/morpho|safran|idemia/i.test(rdInfo)) make = 'Morpho';
             else if (/startek|acpl/i.test(rdInfo)) make = 'Startek';
             else if (/secugen/i.test(rdInfo)) make = 'SecuGen';
@@ -496,6 +625,14 @@ class BiometricAdapterManager {
     return devices;
   }
 
+  async getWindowsHardwareHint() {
+    const usb = await detectWindowsZkUsbHardware();
+    if (usb) {
+      return `ZKTeco USB device detected in Windows (${usb.Name || usb.DeviceID}), but ZKFinger SDK (libzkfp.dll) or ZKBioOnline Bridge service is not responding. Ensure ZKBioOnline service is running or ZKFinger V10.0 SDK is installed.`;
+    }
+    return null;
+  }
+
   async resolveTargetDevice(config = {}) {
     const devices = await this.discoverAll(config);
     if (devices.length === 0) return null;
@@ -530,6 +667,7 @@ class BiometricAdapterManager {
         if (parsed) {
           for (const capPath of [
             `${parsed.basePath}/ZKBIOOnline/fingerprint/beginCapture`,
+            `${parsed.basePath}/zkbioonline/fingerprint/beginCapture`,
             `${parsed.basePath}/api/v1/fingerprint/capture`,
             `${parsed.basePath}/fingerprint/capture`,
           ]) {

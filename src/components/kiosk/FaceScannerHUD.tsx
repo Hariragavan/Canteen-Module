@@ -105,10 +105,17 @@ export const FaceScannerHUD = forwardRef<FaceScannerHUDHandle, FaceScannerHUDPro
         isMatching.current = false;
         cameraOpenedAtRef.current = Date.now();
         setStatusMessage('Align your face within the circle');
-      } catch (err) {
-        console.warn('Physical camera access error:', err);
+      } catch (err: any) {
         setIsCameraActive(false);
-        setStatusMessage('Camera access denied or unavailable');
+        const errName = err?.name || '';
+        if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+          setStatusMessage('No camera found on this device');
+        } else if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+          setStatusMessage('Camera permission denied');
+        } else {
+          console.warn('Physical camera access error:', err);
+          setStatusMessage('Camera access denied or unavailable');
+        }
       }
     }, []);
 
@@ -280,7 +287,7 @@ export const FaceScannerHUD = forwardRef<FaceScannerHUDHandle, FaceScannerHUDPro
             const offscreenCanvas = document.createElement('canvas');
             offscreenCanvas.width = videoRef.current.videoWidth || 640;
             offscreenCanvas.height = videoRef.current.videoHeight || 480;
-            const ctx = offscreenCanvas.getContext('2d');
+            const ctx = offscreenCanvas.getContext('2d', { willReadFrequently: true });
             if (ctx) {
               // Draw video with mirror transform
               ctx.save();

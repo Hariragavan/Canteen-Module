@@ -28,10 +28,9 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
 }) => {
   // Scanning is active for 20 seconds when opened, then turns OFF
   const [isScanningActive, setIsScanningActive] = useState<boolean>(true);
-  const [timeLeft, setTimeLeft] = useState<number>(20);
   const [scanState, setScanState] = useState<HUDScanState>('READY');
   const [statusMessage, setStatusMessage] = useState<string>('Place your finger');
-  const [deviceMessage, setDeviceMessage] = useState<string>('Sensor active • Place finger on glass');
+  const [isDeviceOnline, setIsDeviceOnline] = useState<boolean>(false);
   const [qualityScore, setQualityScore] = useState<number | null>(null);
 
   const isBusyRef = useRef<boolean>(false);
@@ -65,21 +64,17 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
     }
 
     activeTimerRef.current = setInterval(() => {
-      setTimeLeft((prev) => {
-        const next = prev - 1;
-        timeLeftRef.current = next;
-        if (next <= 0) {
-          // 20 seconds elapsed: turn off scanning smoothly
-          setIsScanningActive(false);
-          isScanningActiveRef.current = false;
-          setScanState('OFF');
-          setStatusMessage('Turn on scanning');
-          setDeviceMessage('Tap anywhere to activate');
-          setQualityScore(null);
-          return 0;
-        }
-        return next;
-      });
+      const next = timeLeftRef.current - 1;
+      timeLeftRef.current = next;
+      if (next <= 0) {
+        // 20 seconds elapsed: turn off scanning smoothly
+        timeLeftRef.current = 0;
+        setIsScanningActive(false);
+        isScanningActiveRef.current = false;
+        setScanState('OFF');
+        setStatusMessage('Turn on scanning');
+        setQualityScore(null);
+      }
     }, 1000);
 
     return () => {
@@ -93,22 +88,30 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
     isBusyRef.current = true;
 
     try {
-      const activeDev = await biometricService.checkDevice();
-      if (activeDev.isConnected) {
-        setDeviceMessage(`${activeDev.make} ${activeDev.model} active • Place finger on sensor`);
-      } else {
-        setDeviceMessage('Universal sensor active • Place finger on glass');
+      const activeDev = await biometricService.checkDevice(true);
+      if (!isMountedRef.current) {
+        isBusyRef.current = false;
+        return;
       }
+      setIsDeviceOnline(Boolean(activeDev.isConnected));
 
       // 10-second capture window on active biometric hardware
       const captureTimeout = Math.min(10, Math.max(5, timeLeftRef.current));
       const captureResult = await biometricService.captureFingerprint(30, captureTimeout);
 
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current) {
+        isBusyRef.current = false;
+        return;
+      }
 
-      // Display hardware status message
-      const rawDeviceMsg = captureResult.errorDescription || `${captureResult.make} ${captureResult.model} ready`;
-      setDeviceMessage(rawDeviceMsg);
+      if (captureResult.success) {
+        setIsDeviceOnline(true);
+      } else if (
+        captureResult.errorCode === -10 ||
+        /not detected|not found|disconnected/i.test(captureResult.errorDescription || '')
+      ) {
+        setIsDeviceOnline(false);
+      }
 
       // Condition: No finger touched / timed out / cancelled
       // KEEP UI STEADY - Give 1 second hardware cooldown before next listen so sensor light resets
@@ -121,7 +124,6 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
           isScanningActiveRef.current = false;
           setScanState('OFF');
           setStatusMessage('Turn on scanning');
-          setDeviceMessage('Tap anywhere to activate');
           setQualityScore(null);
           return;
         }
@@ -143,7 +145,6 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
       if (captureResult.livenessPassed === false) {
         setScanState('TRY_AGAIN');
         setStatusMessage('Try again');
-        setDeviceMessage('Liveness check failed • Place real finger firmly');
         soundEngine.playWarningBuzzer();
         if (onErrorRef.current) onErrorRef.current('Liveness verification failed. Place live finger.');
         isBusyRef.current = false;
@@ -154,7 +155,6 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
       if (q > 0 && q < 30) {
         setScanState('TRY_AGAIN');
         setStatusMessage('Try again');
-        setDeviceMessage(`Low Quality (${q}%) • Please press finger firmly`);
         setQualityScore(q);
         soundEngine.playWarningBuzzer();
         if (onErrorRef.current) onErrorRef.current(`Quality too low (${q}%). Try again.`);
@@ -190,7 +190,6 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
           soundEngine.playVerificationChime();
           const fingerLabel = matchResult.matchedFinger || 'Touch ID';
           setStatusMessage(`Verified: ${matchedEmp.name}`);
-          setDeviceMessage(`Success • ${fingerLabel}`);
           setQualityScore(q);
 
           setTimeout(() => {
@@ -206,17 +205,14 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
       // Condition 3: Success received from hardware, but touch is NOT matched to any enrolled person
       setScanState('TRY_AGAIN');
       setStatusMessage('Try again');
-      setDeviceMessage('Unmatched • Please try registered finger');
       setQualityScore(q);
       soundEngine.playWarningBuzzer();
       if (onErrorRef.current) onErrorRef.current('Try again');
       isBusyRef.current = false;
-    } catch (err: any) {
+    } catch {
       if (!isMountedRef.current) return;
       isBusyRef.current = false;
-
-      const errMsg = err?.message || 'Device communication error';
-      setDeviceMessage(errMsg);
+      setIsDeviceOnline(false);
 
       if (timeLeftRef.current <= 1 || !isScanningActiveRef.current) {
         setIsScanningActive(false);
@@ -235,25 +231,49 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
     }
   }, []);
 
-  // 3. Start scanning on initial mount after sensor settles
+  // 3. Check device status and start scanning on initial mount after sensor settles
   useEffect(() => {
+    biometricService
+      .checkDevice(true)
+      .then((dev) => {
+        if (isMountedRef.current) setIsDeviceOnline(Boolean(dev.isConnected));
+      })
+      .catch(() => {
+        if (isMountedRef.current) setIsDeviceOnline(false);
+      });
+
     const initTimer = setTimeout(() => {
       runCaptureCycle();
     }, 500);
 
-    return () => clearTimeout(initTimer);
+    // Keep Online/Offline status updated when idle
+    const statusPoll = setInterval(() => {
+      if (!isBusyRef.current && isMountedRef.current) {
+        biometricService
+          .checkDevice(true)
+          .then((dev) => {
+            if (isMountedRef.current) setIsDeviceOnline(Boolean(dev.isConnected));
+          })
+          .catch(() => {
+            if (isMountedRef.current) setIsDeviceOnline(false);
+          });
+      }
+    }, 5000);
+
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(statusPoll);
+    };
   }, [runCaptureCycle]);
 
   // 4. Tap the whole scanning area to activate scanning
   const handleTapScanning = () => {
-    setTimeLeft(20);
     timeLeftRef.current = 20;
     setIsScanningActive(true);
     isScanningActiveRef.current = true;
     setQualityScore(null);
     setScanState('READY');
     setStatusMessage('Place your finger');
-    setDeviceMessage('Initializing sensor...');
     soundEngine.playSelectSound();
 
     // If sensor was already in capture, give it 300ms to settle then start clean capture
@@ -351,27 +371,21 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
           {statusMessage}
         </h3>
 
-        {/* Default Message from Mantra Hardware Device */}
-        {deviceMessage && (
-          <p className="text-xs text-slate-600 font-mono mt-1 px-3 py-0.5 rounded-full bg-slate-100/90 border border-slate-200 shadow-2xs">
-            {deviceMessage}
-          </p>
-        )}
-
-        {/* Feedback Subtitle */}
-        {scanState === 'OFF' ? (
-          <p className="text-xs text-slate-400 mt-1.5 font-medium group-hover:text-emerald-600 transition-colors">
-            Tap anywhere to start scanning
-          </p>
-        ) : scanState === 'TRY_AGAIN' ? (
-          <p className="text-xs text-rose-500 mt-1.5 font-medium group-hover:text-emerald-600 transition-colors">
-            Tap anywhere to scan again
-          </p>
-        ) : isScanningActive && scanState !== 'SUCCESS' ? (
-          <p className="text-[11px] text-slate-400 mt-1.5 font-mono font-medium">
-            Active: {timeLeft}s
-          </p>
-        ) : null}
+        {/* Online / Offline Device Status Only */}
+        <div
+          className={`inline-flex items-center gap-1.5 mt-2 px-3 py-1 rounded-full text-xs font-mono font-bold border shadow-2xs ${
+            isDeviceOnline
+              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              : 'bg-rose-50 text-rose-700 border-rose-200'
+          }`}
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              isDeviceOnline ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
+            }`}
+          />
+          <span>{isDeviceOnline ? 'Online' : 'Offline'}</span>
+        </div>
       </div>
     </div>
   );

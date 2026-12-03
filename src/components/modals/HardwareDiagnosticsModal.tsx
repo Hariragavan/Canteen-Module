@@ -209,6 +209,13 @@ export const HardwareDiagnosticsModal: React.FC<HardwareDiagnosticsModalProps> =
               </div>
             </div>
 
+            {detectedDevices.length === 0 && activeDevice?.error && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-xs text-amber-900 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>{activeDevice.error}</span>
+              </div>
+            )}
+
             {detectedDevices.length > 0 && (
               <div className="bg-white border border-emerald-200 rounded-xl p-2.5 text-xs space-y-1">
                 <div className="text-[10px] font-bold uppercase text-emerald-800 tracking-wider">
