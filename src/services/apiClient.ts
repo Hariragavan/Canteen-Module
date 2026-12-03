@@ -33,9 +33,73 @@ class ApiClient {
   private baseUrl = '/api';
   private subscribers: Set<() => void> = new Set();
   private pollInterval: number | null = null;
+  private localHardwareBaseUrl: string | null = null;
+  private localHardwareCheckedAt = 0;
 
   constructor() {
     this.startPolling();
+  }
+
+  private isRemoteBrowser(): boolean {
+    if (typeof window === 'undefined') return false;
+    return !['localhost', '127.0.0.1'].includes(window.location.hostname);
+  }
+
+  private async resolveLocalBiometricBase(force = false): Promise<string> {
+    if (!this.isRemoteBrowser()) return '';
+    const now = Date.now();
+    const ttl = this.localHardwareBaseUrl ? 15000 : 4000;
+    if (!force && now - this.localHardwareCheckedAt < ttl) {
+      return this.localHardwareBaseUrl || '';
+    }
+
+    for (const candidate of ['http://127.0.0.1:5000', 'http://localhost:5000']) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1400);
+      try {
+        const res = await fetch(`${candidate}/api/fingerprint/status`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          this.localHardwareBaseUrl = candidate;
+          this.localHardwareCheckedAt = Date.now();
+          return candidate;
+        }
+      } catch {
+        // Local kiosk server not running on this candidate URL
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    this.localHardwareBaseUrl = null;
+    this.localHardwareCheckedAt = Date.now();
+    return '';
+  }
+
+  private async biometricRequest(endpoint: string, init: RequestInit = {}, forceProbe = false): Promise<Response> {
+    const cleanPath = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+    const localBase = await this.resolveLocalBiometricBase(forceProbe);
+    const headers = new Headers(init.headers || {});
+    headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    headers.set('Pragma', 'no-cache');
+    headers.set('Expires', '0');
+
+    if (localBase) {
+      try {
+        return await fetch(`${localBase}/api${cleanPath}`, {
+          ...init,
+          cache: 'no-store',
+          headers,
+        });
+      } catch {
+        this.localHardwareBaseUrl = null;
+        this.localHardwareCheckedAt = 0;
+      }
+    }
+
+    return this.request(cleanPath, init);
   }
 
   // Helper method enforcing no-cache and fresh 200 OK responses
@@ -519,7 +583,7 @@ class ApiClient {
 
   public async saveFingerprint(fp: Partial<FingerprintRecord>): Promise<FingerprintRecord> {
     try {
-      const res = await this.request('/fingerprints', {
+      const res = await this.biometricRequest('/fingerprints', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(fp),
@@ -539,7 +603,7 @@ class ApiClient {
 
   public async deleteFingerprint(employeeId: string): Promise<void> {
     try {
-      await this.request(`/fingerprints/${encodeURIComponent(employeeId)}`, {
+      await this.biometricRequest(`/fingerprints/${encodeURIComponent(employeeId)}`, {
         method: 'DELETE',
       });
       this.notifySubscribers();
@@ -558,7 +622,7 @@ class ApiClient {
     error?: string;
   }> {
     try {
-      const res = await this.request('/biometric/devices');
+      const res = await this.biometricRequest('/biometric/devices');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (err: any) {
@@ -618,7 +682,7 @@ class ApiClient {
     livenessPassed?: boolean;
   }> {
     try {
-      const res = await this.request('/biometric/capture', {
+      const res = await this.biometricRequest('/biometric/capture', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -653,7 +717,7 @@ class ApiClient {
     error?: string;
   }> {
     try {
-      const res = await this.request('/biometric/match', {
+      const res = await this.biometricRequest('/biometric/match', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -689,15 +753,15 @@ class ApiClient {
   // ==========================================================================
   // DEDICATED ZKTECO LIVE20M HARDWARE BRIDGE API (/api/fingerprint/*)
   // ==========================================================================
-  public async getFingerprintStatus(): Promise<FingerprintHardwareStatus> {
+  public async getFingerprintStatus(forceProbe = false): Promise<FingerprintHardwareStatus> {
     try {
-      const res = await this.request('/fingerprint/status');
+      const res = await this.biometricRequest('/fingerprint/status', {}, forceProbe);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (err: any) {
       return {
         connected: false,
-        deviceName: 'ZKTeco Live20M',
+        deviceName: '',
         serialNumber: '',
         firmwareVersion: '',
         sdkInitialized: false,
@@ -709,16 +773,20 @@ class ApiClient {
 
   public async connectFingerprintScanner(deviceIndex = 0): Promise<FingerprintHardwareStatus> {
     try {
-      const res = await this.request('/fingerprint/connect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deviceIndex }),
-      });
+      const res = await this.biometricRequest(
+        '/fingerprint/connect',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deviceIndex }),
+        },
+        true
+      );
       return await res.json();
     } catch (err: any) {
       return {
         connected: false,
-        deviceName: 'ZKTeco Live20M',
+        deviceName: '',
         serialNumber: '',
         firmwareVersion: '',
         sdkInitialized: false,
@@ -730,12 +798,12 @@ class ApiClient {
 
   public async disconnectFingerprintScanner(): Promise<FingerprintHardwareStatus> {
     try {
-      const res = await this.request('/fingerprint/disconnect', { method: 'POST' });
+      const res = await this.biometricRequest('/fingerprint/disconnect', { method: 'POST' });
       return await res.json();
     } catch (err: any) {
       return {
         connected: false,
-        deviceName: 'ZKTeco Live20M',
+        deviceName: '',
         serialNumber: '',
         firmwareVersion: '',
         sdkInitialized: false,
@@ -747,7 +815,7 @@ class ApiClient {
 
   public async cancelFingerprintCapture(): Promise<void> {
     try {
-      await this.request('/fingerprint/cancel', { method: 'POST' });
+      await this.biometricRequest('/fingerprint/cancel', { method: 'POST' });
     } catch {
       // ignore
     }
@@ -768,7 +836,7 @@ class ApiClient {
     connected?: boolean;
   }> {
     try {
-      const res = await this.request('/fingerprint/capture', {
+      const res = await this.biometricRequest('/fingerprint/capture', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ timeout, quality }),
@@ -791,7 +859,7 @@ class ApiClient {
     errorMessage?: string;
   }> {
     try {
-      const res = await this.request('/fingerprint/enroll', {
+      const res = await this.biometricRequest('/fingerprint/enroll', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -813,7 +881,7 @@ class ApiClient {
     errorMessage?: string;
   }> {
     try {
-      const res = await this.request('/fingerprint/verify', {
+      const res = await this.biometricRequest('/fingerprint/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -836,7 +904,7 @@ class ApiClient {
     errorMessage?: string;
   }> {
     try {
-      const res = await this.request('/fingerprint/identify', {
+      const res = await this.biometricRequest('/fingerprint/identify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(captureId ? { captureId } : {}),
@@ -862,7 +930,7 @@ class ApiClient {
     errorMessage?: string;
   }> {
     try {
-      const res = await this.request('/fingerprint/scan-meal', {
+      const res = await this.biometricRequest('/fingerprint/scan-meal', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

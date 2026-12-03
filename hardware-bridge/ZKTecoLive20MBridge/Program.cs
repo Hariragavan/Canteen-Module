@@ -877,7 +877,8 @@ namespace ZKTecoLive20MBridge
             {
                 Uri u = new Uri(origin);
                 if (u.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-                    u.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase))
+                    u.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+                    u.Host.EndsWith(".vercel.app", StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
@@ -1006,7 +1007,8 @@ namespace ZKTecoLive20MBridge
                     res.Headers.Add("Vary", "Origin");
                 }
                 res.Headers.Add("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-                res.Headers.Add("Access-Control-Allow-Headers", "Content-Type");
+                res.Headers.Add("Access-Control-Allow-Headers", "Content-Type, Cache-Control, Pragma, Expires");
+                res.Headers.Add("Access-Control-Allow-Private-Network", "true");
                 res.Headers.Add("Cache-Control", "no-store");
 
                 if (req.HttpMethod.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
