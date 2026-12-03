@@ -31,12 +31,9 @@ if (Test-Path $ExePath) {
 
 if ($RegisterStartupTask) {
   $TaskName = "Suvayum-ZKTecoLive20MBridge"
+  $SelfScript = $MyInvocation.MyCommand.Path
   try {
-    if ($useExe) {
-      $Action = New-ScheduledTaskAction -Execute $ExePath -WorkingDirectory (Split-Path $ExePath)
-    } else {
-      $Action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PsBridgePath`" -Port $Port" -WorkingDirectory $BridgeDir
-    }
+    $Action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$SelfScript`" -Port $Port" -WorkingDirectory $BridgeDir
     $Trigger = New-ScheduledTaskTrigger -AtLogOn
     $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
     Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Force -ErrorAction Stop | Out-Null
