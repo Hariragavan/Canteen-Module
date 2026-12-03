@@ -2,20 +2,78 @@ export type MealSlotName = 'Tiffin' | 'Lunch' | 'Tea/Snacks' | 'Breakfast' | 'Te
 
 export type UserRole = 'Employee' | 'Staff';
 
+export type BiometricAdapterType =
+  | 'auto'
+  | 'zkteco-live20m'
+  | 'zkteco-uart'
+  | 'rd-service'
+  | 'mantra-client'
+  | 'secugen-webapi'
+  | 'mock';
+
+export type BiometricTemplateFormat =
+  | 'ZKFINGER_V10'
+  | 'ISO_19794_2'
+  | 'ANSI_378'
+  | 'PID_XML'
+  | 'BITMAP_RAW'
+  | 'UNKNOWN';
+
+export interface BiometricDeviceInfo {
+  id: string;
+  adapterType: BiometricAdapterType;
+  isConnected: boolean;
+  make: string;           // e.g. 'ZKTeco', 'Mantra', 'Morpho', 'Startek', 'SecuGen'
+  model: string;          // e.g. 'Live20M', 'MFS110', 'MFS100'
+  serialNo: string;
+  firmware?: string;
+  port?: number | string; // e.g. 24008, 'COM3', 11100, 8032
+  protocol?: string;      // e.g. 'ZKFinger V10.0 USB/UART', 'UIDAI RD Service', 'MFS100 Client'
+  templateFormat?: BiometricTemplateFormat;
+  width: number;          // e.g. 300 (Live20M)
+  height: number;         // e.g. 400 (Live20M)
+  supportsLiveness?: boolean;
+  supportsOnboardStorage?: boolean;
+  capacity?: number;      // e.g. 2000 for Live20M
+  error?: string;
+}
+
+export interface BiometricSensorConfig {
+  id?: string;
+  preferredAdapter: BiometricAdapterType;
+  zkAgentUrl: string;       // e.g. http://127.0.0.1:24008
+  zkConnectionMode: 'auto' | 'usb-sdk' | 'zkbioonline' | 'uart';
+  zkUartPort: string;       // e.g. COM3 or /dev/ttyUSB0
+  zkBaudRate: number;       // 115200
+  minQuality: number;       // Default 60
+  matchThreshold: number;   // Default 55 (0-100 scale)
+  enableLivenessCheck: boolean;
+  mockMode: boolean;
+  updatedAt?: string;
+}
+
 export interface FingerSample {
-  sampleIndex: number;  // 1, 2, or 3 (Aadhaar / Smartphone 3-tap capture)
-  isoTemplate: string;  // Base64 encoded ISO-19794-2 template
+  sampleIndex: number;  // 1, 2, or 3 (3-tap angle capture)
+  template?: string;    // Canonical Base64 template (ZKFinger V10 / ISO 19794-2 / PID XML)
+  isoTemplate: string;  // Kept synced with template for compatibility
+  templateFormat?: BiometricTemplateFormat;
+  adapterType?: BiometricAdapterType;
   quality: number;      // Capture quality score 0-100
-  bitmapData?: string;  // Base64 preview thumbnail
+  livenessPassed?: boolean;
+  bitmapData?: string;  // Base64 preview thumbnail (300x400 BMP/PNG)
   label?: string;       // e.g. 'Flat Touch', 'Tilt Touch', 'Firm Press'
 }
 
 export interface SingleFingerData {
-  fingerName: string;   // e.g. 'Right Thumb', 'Right Index', 'Left Thumb', 'Left Index'
-  isoTemplate: string;  // Base64 encoded ISO-19794-2 template from Mantra MFS100
+  fingerName: string;   // e.g. 'Right Thumb', 'Primary Touch', 'Backup Touch'
+  template?: string;    // Canonical Base64 template
+  isoTemplate: string;  // Alias synced with template
+  templateFormat?: BiometricTemplateFormat;
   ansiTemplate?: string;
   bitmapData?: string;  // Base64 preview image
   quality: number;      // Capture quality score 0-100
+  livenessPassed?: boolean;
+  zkFid?: number;       // Optional Live20M onboard slot ID (1..2000)
   samples?: FingerSample[]; // Multi-tap enrollment samples (up to 3 scans)
 }
 
@@ -27,7 +85,14 @@ export interface FingerprintRecord {
   dept?: string;
   finger1: SingleFingerData;
   finger2: SingleFingerData;
-  deviceModel?: string;
+  sensorMake?: string;       // e.g. 'ZKTeco', 'Mantra'
+  deviceModel?: string;      // e.g. 'Live20M', 'MFS110'
+  sensorSerialNo?: string;
+  adapterType?: BiometricAdapterType;
+  templateFormat?: BiometricTemplateFormat;
+  imageWidth?: number;       // 300 for Live20M
+  imageHeight?: number;      // 400 for Live20M
+  biometricVersion?: string; // 'v2-universal'
   isActive?: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -41,10 +106,12 @@ export interface Employee {
   confidence?: number;
   subsidyRate: number; // 1.0 = 100% covered
   role: UserRole;
-  // Biometric details:
+  // Universal Biometric details:
+  biometricModes?: ('FACE' | 'FINGERPRINT')[];
+  fingerprintSensor?: string; // e.g. 'ZKTeco Live20M'
   fingerprints?: FingerprintRecord | null;
   hasFingerprint?: boolean;
-  // Backup / Legacy Face Recognition details (dormant/inactive):
+  // Face Recognition details:
   face_descriptor?: number[] | null;
   embedding?: number[] | null;
 }

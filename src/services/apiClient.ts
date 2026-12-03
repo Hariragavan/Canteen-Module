@@ -1,4 +1,8 @@
 import type {
+  BiometricAdapterType,
+  BiometricDeviceInfo,
+  BiometricSensorConfig,
+  BiometricTemplateFormat,
   Employee,
   FingerprintRecord,
   FoodTransportRecord,
@@ -107,6 +111,9 @@ class ApiClient {
         photo: d.photo_url || '',
         confidence: d.confidence_score ?? 0.98,
         subsidyRate: d.subsidy_rate ?? 1.0,
+        hasFingerprint: Boolean(d.has_fingerprint),
+        fingerprintSensor: d.fingerprint_sensor || '',
+        biometricModes: Array.isArray(d.biometric_modes) ? d.biometric_modes : [],
         face_descriptor: d.face_descriptor || null,
         embedding: d.face_descriptor || null,
       }));
@@ -125,6 +132,9 @@ class ApiClient {
         role: emp.role,
         photo_url: emp.photo,
         face_descriptor: emp.face_descriptor || emp.embedding || null,
+        has_fingerprint: Boolean(emp.hasFingerprint),
+        fingerprint_sensor: emp.fingerprintSensor || '',
+        biometric_modes: emp.biometricModes || [],
         confidence_score: emp.confidence ?? 0.98,
         subsidy_rate: emp.subsidyRate ?? 1.0,
       };
@@ -168,6 +178,9 @@ class ApiClient {
       if (emp.role) payload.role = emp.role;
       if (emp.photo !== undefined) payload.photo_url = emp.photo;
       if (emp.face_descriptor !== undefined) payload.face_descriptor = emp.face_descriptor;
+      if (emp.hasFingerprint !== undefined) payload.has_fingerprint = emp.hasFingerprint;
+      if (emp.fingerprintSensor !== undefined) payload.fingerprint_sensor = emp.fingerprintSensor;
+      if (emp.biometricModes !== undefined) payload.biometric_modes = emp.biometricModes;
       if (emp.subsidyRate !== undefined) payload.subsidy_rate = emp.subsidyRate;
 
       const res = await this.request(`/employees/${encodeURIComponent(id)}`, {
@@ -528,47 +541,83 @@ class ApiClient {
   }
 
   // ==========================================================================
-  // HARDWARE PROXY
+  // UNIVERSAL BIOMETRIC HARDWARE & MATCHING ENDPOINTS
   // ==========================================================================
-  public async getMantraInfo(): Promise<{
-    isConnected: boolean;
-    make?: string;
-    model?: string;
-    serialNo?: string;
-    deviceType?: string;
-    port?: number;
+  public async getBiometricDevices(): Promise<{
+    devices: BiometricDeviceInfo[];
+    activeDevice: BiometricDeviceInfo | null;
+    config?: BiometricSensorConfig;
     error?: string;
   }> {
     try {
-      const res = await this.request('/mantra/info');
+      const res = await this.request('/biometric/devices');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (err: any) {
       return {
-        isConnected: false,
-        make: 'Scanner',
-        model: 'Scanner',
-        serialNo: '',
-        error: err.message || 'Scanner backend proxy offline',
+        devices: [],
+        activeDevice: null,
+        error: err.message || 'Biometric backend proxy offline',
       };
     }
   }
 
-  public async captureMantraFingerprint(timeout = 10000): Promise<{
+  public async getBiometricConfig(): Promise<BiometricSensorConfig | null> {
+    try {
+      const res = await this.request('/biometric/config');
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  public async saveBiometricConfig(cfg: Partial<BiometricSensorConfig>): Promise<BiometricSensorConfig | null> {
+    try {
+      const res = await this.request('/biometric/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cfg),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      this.notifySubscribers();
+      return data;
+    } catch (err) {
+      console.warn('API saveBiometricConfig error:', err);
+      return null;
+    }
+  }
+
+  public async captureBiometricFingerprint(options: {
+    timeout?: number;
+    quality?: number;
+    preferredAdapter?: BiometricAdapterType;
+  } = {}): Promise<{
     success: boolean;
     errorCode: number;
     errorDescription: string;
-    quality?: number;
-    nmPoints?: number;
+    make?: string;
+    model?: string;
+    adapterType?: BiometricAdapterType;
+    templateFormat?: BiometricTemplateFormat;
+    template?: string;
     isoTemplate?: string;
     bitmapData?: string;
-    model?: string;
+    imageWidth?: number;
+    imageHeight?: number;
+    quality?: number;
+    livenessPassed?: boolean;
   }> {
     try {
-      const res = await this.request('/mantra/capture', {
+      const res = await this.request('/biometric/capture', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ timeout }),
+        body: JSON.stringify({
+          timeout: options.timeout ?? 10000,
+          quality: options.quality ?? 60,
+          preferredAdapter: options.preferredAdapter,
+        }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
@@ -576,9 +625,57 @@ class ApiClient {
       return {
         success: false,
         errorCode: -1,
-        errorDescription: err.message || 'Scanner communication error',
+        errorDescription: err.message || 'Biometric scanner communication error',
       };
     }
+  }
+
+  public async matchBiometricTemplates(payload: {
+    probe: string;
+    candidate?: string;
+    adapterHint?: BiometricAdapterType;
+    excludeEmployeeId?: string;
+    threshold?: number;
+  }): Promise<{
+    isMatch: boolean;
+    score: number;
+    engine?: string;
+    matchedRecord?: FingerprintRecord | null;
+    matchedFinger?: string | null;
+    error?: string;
+  }> {
+    try {
+      const res = await this.request('/biometric/match', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } catch (err: any) {
+      return {
+        isMatch: false,
+        score: 0,
+        error: err.message || 'Biometric match API offline',
+      };
+    }
+  }
+
+  // Legacy wrappers preserved for backward compatibility
+  public async getMantraInfo() {
+    const res = await this.getBiometricDevices();
+    if (res.activeDevice) return res.activeDevice;
+    return {
+      isConnected: false,
+      make: 'Universal Sensor',
+      model: 'ZKTeco Live20M / RD',
+      serialNo: '',
+      error: res.error || 'No fingerprint sensor detected',
+    };
+  }
+
+  public async captureMantraFingerprint(timeout = 10000) {
+    return this.captureBiometricFingerprint({ timeout });
   }
 }
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import type { Employee, FingerprintRecord } from '../../types';
-import { mantraService } from '../../services/mantraService';
+import { biometricService } from '../../services/biometricService';
 import { soundEngine } from '../../services/soundEngine';
 import { canteenService } from '../../services/canteenService';
 import {
@@ -87,27 +87,32 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
     };
   }, [isScanningActive]);
 
-  // 2. Hardware Capture & Identification Routine (Stable hardware cycle - Sensor light reliable)
+  // 2. Universal Hardware Capture & Identification Routine (ZKTeco Live20M / RD / SDK)
   const runCaptureCycle = useCallback(async () => {
     if (isBusyRef.current || !isMountedRef.current || !isScanningActiveRef.current) return;
     isBusyRef.current = true;
 
-    setDeviceMessage('Sensor active • Place finger on glass');
-
     try {
-      // 10-second capture window on Mantra scanner (minimum quality 30%)
+      const activeDev = await biometricService.checkDevice();
+      if (activeDev.isConnected) {
+        setDeviceMessage(`${activeDev.make} ${activeDev.model} active • Place finger on sensor`);
+      } else {
+        setDeviceMessage('Universal sensor active • Place finger on glass');
+      }
+
+      // 10-second capture window on active biometric hardware
       const captureTimeout = Math.min(10, Math.max(5, timeLeftRef.current));
-      const captureResult = await mantraService.captureFingerprint(30, captureTimeout);
+      const captureResult = await biometricService.captureFingerprint(30, captureTimeout);
 
       if (!isMountedRef.current) return;
 
-      // Always display the default message from the device
-      const rawDeviceMsg = captureResult.errorDescription || 'Device ready';
+      // Display hardware status message
+      const rawDeviceMsg = captureResult.errorDescription || `${captureResult.make} ${captureResult.model} ready`;
       setDeviceMessage(rawDeviceMsg);
 
       // Condition: No finger touched / timed out / cancelled
       // KEEP UI STEADY - Give 1 second hardware cooldown before next listen so sensor light resets
-      if (!captureResult.success || !captureResult.isoTemplate) {
+      if (!captureResult.success || !captureResult.template) {
         isBusyRef.current = false;
 
         // If the 20-second window elapsed, turn off
@@ -121,7 +126,7 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
           return;
         }
 
-        // Window still running: wait 1000ms cooldown so USB driver releases before next capture
+        // Window still running: wait 1000ms cooldown so USB/UART driver releases before next capture
         setTimeout(() => {
           if (isMountedRef.current && isScanningActiveRef.current && timeLeftRef.current > 1) {
             runCaptureCycle();
@@ -133,6 +138,17 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
       // Hardware physically received a touch!
       const q = captureResult.quality || 0;
       setQualityScore(q);
+
+      // Live Finger Detection check for modules like ZKTeco Live20M
+      if (captureResult.livenessPassed === false) {
+        setScanState('TRY_AGAIN');
+        setStatusMessage('Try again');
+        setDeviceMessage('Liveness check failed • Place real finger firmly');
+        soundEngine.playWarningBuzzer();
+        if (onErrorRef.current) onErrorRef.current('Liveness verification failed. Place live finger.');
+        isBusyRef.current = false;
+        return;
+      }
 
       // Condition 1: Low quality (< 30%) on physical touch -> Show "Try again"
       if (q > 0 && q < 30) {
@@ -146,7 +162,7 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
         return;
       }
 
-      // Condition 2: Biometric match against enrolled employees
+      // Condition 2: True Biometric match against enrolled workers
       const currentFingerprints =
         fingerprintsRef.current && fingerprintsRef.current.length > 0
           ? fingerprintsRef.current
@@ -156,9 +172,10 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
           ? employeesRef.current
           : canteenService.getEmployees();
 
-      const matchResult = await mantraService.identifyEmployee(
-        captureResult.isoTemplate,
-        currentFingerprints
+      const matchResult = await biometricService.identifyEmployee(
+        captureResult.template,
+        currentFingerprints,
+        captureResult.adapterType
       );
 
       if (matchResult.matchedRecord) {

@@ -1,6 +1,26 @@
-import React, { useState } from 'react';
-import { X, Printer, QrCode, CheckCircle2, Terminal, Cpu } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import {
+  X,
+  Printer,
+  QrCode,
+  CheckCircle2,
+  Terminal,
+  Cpu,
+  Fingerprint,
+  RefreshCw,
+  Usb,
+  Save,
+  ShieldCheck,
+  Loader2,
+  AlertTriangle,
+} from 'lucide-react';
 import { soundEngine } from '../../services/soundEngine';
+import { biometricService } from '../../services/biometricService';
+import type {
+  BiometricAdapterType,
+  BiometricDeviceInfo,
+  BiometricSensorConfig,
+} from '../../types';
 
 interface HardwareDiagnosticsModalProps {
   isOpen: boolean;
@@ -16,7 +36,88 @@ export const HardwareDiagnosticsModal: React.FC<HardwareDiagnosticsModalProps> =
   const [scannerTestInput, setScannerTestInput] = useState<string>('');
   const [scannerSpeedLog, setScannerSpeedLog] = useState<string[]>([]);
 
+  // Universal Biometric Sensor Config & Discovery State
+  const [sensorConfig, setSensorConfig] = useState<BiometricSensorConfig>(
+    biometricService.getCachedConfig()
+  );
+  const [detectedDevices, setDetectedDevices] = useState<BiometricDeviceInfo[]>([]);
+  const [activeDevice, setActiveDevice] = useState<BiometricDeviceInfo | null>(null);
+  const [isDiscovering, setIsDiscovering] = useState<boolean>(false);
+  const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
+  const [configSavedBanner, setConfigSavedBanner] = useState<string | null>(null);
+  const [isTestingCapture, setIsTestingCapture] = useState<boolean>(false);
+  const [testCapturePreview, setTestCapturePreview] = useState<{
+    success: boolean;
+    message: string;
+    bitmapData?: string;
+    format?: string;
+    quality?: number;
+  } | null>(null);
+
+  const refreshSensors = async () => {
+    setIsDiscovering(true);
+    try {
+      const cfg = await biometricService.loadConfig();
+      setSensorConfig(cfg);
+      const { devices, activeDevice: active } = await biometricService.discoverDevices(true);
+      setDetectedDevices(devices);
+      setActiveDevice(active);
+    } finally {
+      setIsDiscovering(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      refreshSensors();
+      setTestCapturePreview(null);
+      setConfigSavedBanner(null);
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const handleSaveSensorConfig = async () => {
+    setIsSavingConfig(true);
+    setConfigSavedBanner(null);
+    try {
+      const saved = await biometricService.saveConfig(sensorConfig);
+      setSensorConfig(saved);
+      await refreshSensors();
+      soundEngine.playSelectSound();
+      setConfigSavedBanner('✓ Biometric sensor configuration saved to database.');
+      setTimeout(() => setConfigSavedBanner(null), 3500);
+    } finally {
+      setIsSavingConfig(false);
+    }
+  };
+
+  const handleTestLiveBiometricCapture = async () => {
+    setIsTestingCapture(true);
+    setTestCapturePreview(null);
+    soundEngine.playScannerBeep();
+    try {
+      const res = await biometricService.captureFingerprint(sensorConfig.minQuality || 60, 8);
+      if (res.success) {
+        soundEngine.playVerificationChime();
+        setTestCapturePreview({
+          success: true,
+          message: `✓ ${res.make} ${res.model} (${res.imageWidth}×${res.imageHeight}) • Quality: ${res.quality}% • Liveness: ${res.livenessPassed ? 'OK' : 'N/A'}`,
+          bitmapData: res.bitmapData,
+          format: res.templateFormat,
+          quality: res.quality,
+        });
+      } else {
+        soundEngine.playWarningBuzzer();
+        setTestCapturePreview({
+          success: false,
+          message: res.errorDescription || 'Sensor test capture failed or timed out.',
+        });
+      }
+    } finally {
+      setIsTestingCapture(false);
+    }
+  };
 
   const handleTestCutter = () => {
     soundEngine.playPaperCutSound();
@@ -57,20 +158,217 @@ export const HardwareDiagnosticsModal: React.FC<HardwareDiagnosticsModalProps> =
                 Hardware Device Test Bench
               </h3>
               <p className="text-xs text-slate-500">
-                80mm Thermal Printer & 2D Barcode Scanner Diagnostics
+                Universal Biometric Sensor (ZKTeco Live20M / RD), Printer & 2D Scanner Diagnostics
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Content */}
-        <div className="p-6 space-y-6 max-h-[75vh] overflow-y-auto">
+        <div className="p-6 space-y-5 max-h-[78vh] overflow-y-auto">
+
+          {/* 0. Universal Biometric Fingerprint Sensor Section */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center space-x-2">
+                <Fingerprint className="w-4 h-4 text-emerald-600" />
+                <h4 className="font-bold text-sm text-slate-900">
+                  Universal Fingerprint Sensor (ZKTeco Live20M / RD / SDK)
+                </h4>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`text-[10px] font-mono px-2.5 py-0.5 rounded-full font-bold border flex items-center gap-1 ${
+                    activeDevice?.isConnected
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                      : 'bg-amber-100 text-amber-800 border-amber-300'
+                  }`}
+                >
+                  <Usb className="w-3 h-3" />
+                  <span>
+                    {activeDevice?.isConnected
+                      ? `${activeDevice.make} ${activeDevice.model}`
+                      : 'No Hardware Detected'}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={refreshSensors}
+                  disabled={isDiscovering}
+                  className="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 transition-colors cursor-pointer"
+                  title="Scan all USB / Bridge / UART ports"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isDiscovering ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            </div>
+
+            {detectedDevices.length > 0 && (
+              <div className="bg-white border border-emerald-200 rounded-xl p-2.5 text-xs space-y-1">
+                <div className="text-[10px] font-bold uppercase text-emerald-800 tracking-wider">
+                  Discovered Hardware ({detectedDevices.length})
+                </div>
+                {detectedDevices.map((d) => (
+                  <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-1 border-t border-slate-100 first:border-t-0">
+                    <div className="font-bold text-slate-800">
+                      {d.make} {d.model}{' '}
+                      <span className="font-mono text-[10px] text-slate-500">({d.protocol})</span>
+                    </div>
+                    <div className="text-[10px] font-mono text-emerald-700 font-bold">
+                      {d.width}×{d.height} • {d.templateFormat}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Active Sensor Driver / Adapter</label>
+                <select
+                  value={sensorConfig.preferredAdapter}
+                  onChange={(e) =>
+                    setSensorConfig({
+                      ...sensorConfig,
+                      preferredAdapter: e.target.value as BiometricAdapterType,
+                      mockMode: e.target.value === 'mock',
+                    })
+                  }
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                >
+                  <option value="auto">Auto-Detect Any Sensor (Recommended)</option>
+                  <option value="zkteco-live20m">ZKTeco Live20M (USB ZKFinger V10.0 / Bridge)</option>
+                  <option value="zkteco-uart">ZKTeco Live20M (UART Serial COM Port)</option>
+                  <option value="rd-service">Universal UIDAI RD Service (11100–11110)</option>
+                  <option value="mantra-client">Mantra MFS100 Client Service (8032)</option>
+                  <option value="secugen-webapi">SecuGen WebAPI (8443 / 8000)</option>
+                  <option value="mock">Software Simulator Mode (Demo / Testing)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">ZKTeco Local Bridge URL</label>
+                <input
+                  type="text"
+                  value={sensorConfig.zkAgentUrl}
+                  onChange={(e) => setSensorConfig({ ...sensorConfig, zkAgentUrl: e.target.value })}
+                  placeholder="http://127.0.0.1:24008"
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">UART Port / Connection</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={sensorConfig.zkUartPort}
+                    onChange={(e) => setSensorConfig({ ...sensorConfig, zkUartPort: e.target.value.toUpperCase() })}
+                    placeholder="COM3"
+                    className="w-1/2 px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <select
+                    value={sensorConfig.zkConnectionMode}
+                    onChange={(e) =>
+                      setSensorConfig({
+                        ...sensorConfig,
+                        zkConnectionMode: e.target.value as BiometricSensorConfig['zkConnectionMode'],
+                      })
+                    }
+                    className="w-1/2 px-2.5 py-2 bg-white border border-slate-200 rounded-xl font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  >
+                    <option value="auto">USB Auto</option>
+                    <option value="usb-sdk">ZKFinger DLL</option>
+                    <option value="zkbioonline">ZKBioOnline</option>
+                    <option value="uart">UART TTL</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-end justify-between gap-2 pb-1">
+                <label className="flex items-center gap-2 cursor-pointer select-none bg-white px-3 py-2 rounded-xl border border-slate-200 w-full">
+                  <input
+                    type="checkbox"
+                    checked={sensorConfig.enableLivenessCheck}
+                    onChange={(e) =>
+                      setSensorConfig({ ...sensorConfig, enableLivenessCheck: e.target.checked })
+                    }
+                    className="accent-emerald-600 w-4 h-4"
+                  />
+                  <span className="font-bold text-slate-700 text-xs flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Live Finger Detection (LFD)</span>
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleSaveSensorConfig}
+                disabled={isSavingConfig}
+                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                {isSavingConfig ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                <span>Save Sensor Settings</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTestLiveBiometricCapture}
+                disabled={isTestingCapture}
+                className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                {isTestingCapture ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Fingerprint className="w-3.5 h-3.5 text-emerald-400" />
+                )}
+                <span>{isTestingCapture ? 'Scanning Finger...' : 'Test Live Capture'}</span>
+              </button>
+            </div>
+
+            {configSavedBanner && (
+              <div className="text-xs bg-emerald-50 text-emerald-800 p-2.5 rounded-lg border border-emerald-200 font-bold">
+                {configSavedBanner}
+              </div>
+            )}
+
+            {testCapturePreview && (
+              <div
+                className={`p-3 rounded-xl border text-xs flex items-center gap-3 ${
+                  testCapturePreview.success
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                {testCapturePreview.bitmapData ? (
+                  <img
+                    src={testCapturePreview.bitmapData}
+                    alt="Test capture"
+                    className="w-12 h-14 object-contain rounded-lg bg-slate-900 border border-slate-700 shrink-0"
+                  />
+                ) : (
+                  <AlertTriangle className="w-5 h-5 text-rose-500 shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <div className="font-bold">{testCapturePreview.message}</div>
+                  {testCapturePreview.format && (
+                    <div className="text-[10px] font-mono text-emerald-700 mt-0.5">
+                      Template Format: {testCapturePreview.format}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
           
           {/* 1. 80mm Thermal Printer Section */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3.5">

@@ -1,7 +1,7 @@
 import { Router } from 'express';
-import http from 'http';
 import { Employee } from '../models/Employee.js';
 import { Fingerprint } from '../models/Fingerprint.js';
+import { BiometricConfig } from '../models/BiometricConfig.js';
 import { Order } from '../models/Order.js';
 import { MealSlot } from '../models/MealSlot.js';
 import { TransportUnit } from '../models/TransportUnit.js';
@@ -9,6 +9,7 @@ import { FoodTransport } from '../models/FoodTransport.js';
 import { Feedback } from '../models/Feedback.js';
 import { DailyCounter } from '../models/DailyCounter.js';
 import { connectDB, getDbStatus } from '../config/db.js';
+import { biometricAdapterManager } from '../services/biometricAdapterManager.js';
 
 const router = Router();
 
@@ -69,7 +70,19 @@ router.get('/employees', async (req, res) => {
 
 router.post('/employees', async (req, res) => {
   try {
-    const { id, name, dept, role, photo_url, face_descriptor, confidence_score, subsidy_rate } = req.body;
+    const {
+      id,
+      name,
+      dept,
+      role,
+      photo_url,
+      face_descriptor,
+      has_fingerprint,
+      fingerprint_sensor,
+      biometric_modes,
+      confidence_score,
+      subsidy_rate,
+    } = req.body;
     if (!id || !name) {
       return res.status(400).json({ error: 'ID and Name are required.' });
     }
@@ -80,6 +93,12 @@ router.post('/employees', async (req, res) => {
       return res.status(409).json({ error: `Employee with ID ${cleanId} already exists.` });
     }
 
+    const computedModes = Array.isArray(biometric_modes) ? biometric_modes : [];
+    if (computedModes.length === 0) {
+      if (Array.isArray(face_descriptor) && face_descriptor.length === 128) computedModes.push('FACE');
+      if (has_fingerprint) computedModes.push('FINGERPRINT');
+    }
+
     const employee = await Employee.create({
       id: cleanId,
       name: String(name).trim(),
@@ -87,6 +106,9 @@ router.post('/employees', async (req, res) => {
       role: role || (dept?.toLowerCase().includes('staff') ? 'Staff' : 'Employee'),
       photo_url: photo_url || '',
       face_descriptor: face_descriptor || null,
+      has_fingerprint: Boolean(has_fingerprint),
+      fingerprint_sensor: fingerprint_sensor || '',
+      biometric_modes: computedModes,
       confidence_score: confidence_score ?? 0.98,
       subsidy_rate: subsidy_rate ?? 1.0,
       is_active: true,
@@ -347,8 +369,41 @@ router.delete('/feedbacks/:id', async (req, res) => {
 });
 
 // ============================================================================
-// 6. FINGERPRINTS (Mantra MFS100 Biometric Store)
+// 6. UNIVERSAL BIOMETRIC FINGERPRINT STORE (ZKTeco Live20M / ISO / RD)
 // ============================================================================
+function normalizeFingerPayload(finger = {}, defaultName = 'Primary Touch', defaultFormat = 'ZKFINGER_V10') {
+  const canonical = finger.template || finger.isoTemplate || '';
+  const samples = Array.isArray(finger.samples)
+    ? finger.samples.map((s, idx) => {
+        const st = s.template || s.isoTemplate || '';
+        return {
+          sampleIndex: s.sampleIndex || idx + 1,
+          template: st,
+          isoTemplate: st,
+          templateFormat: s.templateFormat || finger.templateFormat || defaultFormat,
+          adapterType: s.adapterType || 'auto',
+          quality: s.quality || 0,
+          livenessPassed: s.livenessPassed !== false,
+          bitmapData: s.bitmapData || '',
+          label: s.label || '',
+        };
+      })
+    : [];
+
+  return {
+    fingerName: finger.fingerName || defaultName,
+    template: canonical,
+    isoTemplate: canonical,
+    templateFormat: finger.templateFormat || defaultFormat,
+    ansiTemplate: finger.ansiTemplate || '',
+    bitmapData: finger.bitmapData || '',
+    quality: finger.quality || 0,
+    livenessPassed: finger.livenessPassed !== false,
+    zkFid: finger.zkFid ?? null,
+    samples,
+  };
+}
+
 router.get('/fingerprints', async (req, res) => {
   try {
     const list = await Fingerprint.find({ isActive: true }).lean();
@@ -373,51 +428,90 @@ router.get('/fingerprints/:employeeId', async (req, res) => {
 
 router.post('/fingerprints', async (req, res) => {
   try {
-    const { employeeId, employeeName, dept, finger1, finger2, deviceModel } = req.body;
+    const {
+      employeeId,
+      employeeName,
+      dept,
+      finger1,
+      finger2,
+      sensorMake,
+      deviceModel,
+      sensorSerialNo,
+      adapterType,
+      templateFormat,
+      imageWidth,
+      imageHeight,
+    } = req.body;
+
     if (!employeeId) {
       return res.status(400).json({ error: 'employeeId is required.' });
     }
-    if (!finger1?.isoTemplate || !finger2?.isoTemplate) {
-      return res.status(400).json({ error: 'Both Finger 1 and Finger 2 ISO templates are required.' });
+
+    const fmt = templateFormat || 'ZKFINGER_V10';
+    const normF1 = normalizeFingerPayload(finger1, 'Primary Touch', fmt);
+    const normF2 = normalizeFingerPayload(finger2, 'Backup Touch', fmt);
+
+    if (!normF1.template && !normF2.template) {
+      return res.status(400).json({ error: 'At least one biometric finger template is required.' });
     }
 
     const cleanId = String(employeeId).trim().toUpperCase();
+    const activeCfg = await getActiveBiometricConfig();
 
-    // 1. Prevent duplicate touch between Primary and Backup
-    const f1Iso = finger1.isoTemplate || '';
-    const f2Iso = finger2.isoTemplate || '';
-    if (f1Iso === f2Iso || Math.abs(f1Iso.length - f2Iso.length) <= 25) {
-      return res.status(400).json({
-        error: 'Primary and Backup Touch cannot be the same. Please scan two different touches.'
+    // 1. Prevent duplicate touch between Primary and Backup using real matcher
+    if (normF1.template && normF2.template) {
+      const sameCheck = await biometricAdapterManager.matchTemplates(normF1.template, normF2.template, {
+        threshold: activeCfg.matchThreshold || 55,
+        adapterHint: adapterType || 'auto',
       });
+      if (sameCheck.isMatch) {
+        return res.status(400).json({
+          error: 'Primary and Backup Touch cannot be the same finger. Please scan two different fingers.',
+        });
+      }
     }
 
     // 2. Prevent duplicate touch across all other registered personnel
     const existingRecords = await Fingerprint.find({
       employeeId: { $ne: cleanId },
-      isActive: { $ne: false }
-    });
+      isActive: { $ne: false },
+    }).lean();
 
     for (const rec of existingRecords) {
-      const t1 = rec.finger1?.isoTemplate || '';
-      const t2 = rec.finger2?.isoTemplate || '';
+      const candidateTemplates = [
+        rec.finger1?.template || rec.finger1?.isoTemplate,
+        ...(rec.finger1?.samples || []).map((s) => s.template || s.isoTemplate),
+        rec.finger2?.template || rec.finger2?.isoTemplate,
+        ...(rec.finger2?.samples || []).map((s) => s.template || s.isoTemplate),
+      ].filter(Boolean);
 
-      const isF1Duplicate =
-        (t1 && (f1Iso === t1 || Math.abs(f1Iso.length - t1.length) <= 30)) ||
-        (t2 && (f1Iso === t2 || Math.abs(f1Iso.length - t2.length) <= 30));
-
-      const isF2Duplicate =
-        (t1 && (f2Iso === t1 || Math.abs(f2Iso.length - t1.length) <= 30)) ||
-        (t2 && (f2Iso === t2 || Math.abs(f2Iso.length - t2.length) <= 30));
-
-      if (isF1Duplicate || isF2Duplicate) {
-        return res.status(409).json({
-          error: `This touch ID is already registered to ${rec.employeeName || rec.employeeId} (${rec.employeeId})! Duplicate registration is not allowed.`
-        });
+      for (const candidateTpl of candidateTemplates) {
+        if (normF1.template) {
+          const m1 = await biometricAdapterManager.matchTemplates(normF1.template, candidateTpl, {
+            threshold: activeCfg.matchThreshold || 55,
+            adapterHint: adapterType || rec.adapterType || 'auto',
+          });
+          if (m1.isMatch) {
+            return res.status(409).json({
+              error: `Primary Touch matches registered worker: ${rec.employeeName || rec.employeeId} (${rec.employeeId})! Duplicate registration is not allowed.`,
+            });
+          }
+        }
+        if (normF2.template) {
+          const m2 = await biometricAdapterManager.matchTemplates(normF2.template, candidateTpl, {
+            threshold: activeCfg.matchThreshold || 55,
+            adapterHint: adapterType || rec.adapterType || 'auto',
+          });
+          if (m2.isMatch) {
+            return res.status(409).json({
+              error: `Backup Touch matches registered worker: ${rec.employeeName || rec.employeeId} (${rec.employeeId})! Duplicate registration is not allowed.`,
+            });
+          }
+        }
       }
     }
 
-    // Upsert fingerprint record for this employee
+    // Upsert universal fingerprint record
     const record = await Fingerprint.findOneAndUpdate(
       { employeeId: cleanId },
       {
@@ -425,28 +519,33 @@ router.post('/fingerprints', async (req, res) => {
           employeeId: cleanId,
           employeeName: employeeName || '',
           dept: dept || 'Employee',
-          finger1: {
-            fingerName: finger1.fingerName || 'Right Thumb',
-            isoTemplate: finger1.isoTemplate,
-            ansiTemplate: finger1.ansiTemplate || '',
-            bitmapData: finger1.bitmapData || '',
-            quality: finger1.quality || 0,
-            samples: Array.isArray(finger1.samples) ? finger1.samples : [],
-          },
-          finger2: {
-            fingerName: finger2.fingerName || 'Right Index',
-            isoTemplate: finger2.isoTemplate,
-            ansiTemplate: finger2.ansiTemplate || '',
-            bitmapData: finger2.bitmapData || '',
-            quality: finger2.quality || 0,
-            samples: Array.isArray(finger2.samples) ? finger2.samples : [],
-          },
-          deviceModel: deviceModel || 'Mantra MFS100',
+          finger1: normF1,
+          finger2: normF2,
+          sensorMake: sensorMake || 'ZKTeco',
+          deviceModel: deviceModel || 'Live20M',
+          sensorSerialNo: sensorSerialNo || '',
+          adapterType: adapterType || 'zkteco-live20m',
+          templateFormat: fmt,
+          imageWidth: imageWidth || 300,
+          imageHeight: imageHeight || 400,
+          biometricVersion: 'v2-universal',
           isActive: true,
         },
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
+
+    // Sync Employee metadata seamlessly
+    await Employee.findOneAndUpdate(
+      { id: cleanId },
+      {
+        $set: {
+          has_fingerprint: true,
+          fingerprint_sensor: `${sensorMake || 'ZKTeco'} ${deviceModel || 'Live20M'}`.trim(),
+        },
+        $addToSet: { biometric_modes: 'FINGERPRINT' },
+      }
+    ).catch(() => {});
 
     res.status(201).json(record);
   } catch (error) {
@@ -458,6 +557,10 @@ router.delete('/fingerprints/:employeeId', async (req, res) => {
   try {
     const cleanId = String(req.params.employeeId).trim().toUpperCase();
     await Fingerprint.findOneAndDelete({ employeeId: cleanId });
+    await Employee.findOneAndUpdate(
+      { id: cleanId },
+      { $set: { has_fingerprint: false }, $pull: { biometric_modes: 'FINGERPRINT' } }
+    ).catch(() => {});
     res.json({ success: true, message: `Fingerprint for ${cleanId} deleted.` });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -465,208 +568,200 @@ router.delete('/fingerprints/:employeeId', async (req, res) => {
 });
 
 // ============================================================================
-// 7. MANTRA HARDWARE PROXY (MFS110 L1 RD Service on port 11100 & MFS100 on 8032)
+// 7. UNIVERSAL BIOMETRIC SENSOR ENDPOINTS (ZKTeco Live20M / RD / Client)
 // ============================================================================
+async function getActiveBiometricConfig() {
+  try {
+    const doc = await BiometricConfig.findOne({ key: 'default' }).lean();
+    if (doc) return doc;
+  } catch {
+    // ignore if offline
+  }
+  return {
+    preferredAdapter: 'auto',
+    zkAgentUrl: process.env.ZKTECO_AGENT_URL || 'http://127.0.0.1:24008',
+    zkConnectionMode: 'auto',
+    zkUartPort: process.env.ZKTECO_UART_PORT || 'COM3',
+    zkBaudRate: Number(process.env.ZKTECO_BAUD_RATE || 115200),
+    minQuality: 60,
+    matchThreshold: 55,
+    enableLivenessCheck: true,
+    mockMode: false,
+  };
+}
+
+router.get('/biometric/config', async (req, res) => {
+  try {
+    const cfg = await getActiveBiometricConfig();
+    res.json(cfg);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.put('/biometric/config', async (req, res) => {
+  try {
+    const allowed = {
+      preferredAdapter: req.body.preferredAdapter,
+      zkAgentUrl: req.body.zkAgentUrl,
+      zkConnectionMode: req.body.zkConnectionMode,
+      zkUartPort: req.body.zkUartPort,
+      zkBaudRate: req.body.zkBaudRate,
+      minQuality: req.body.minQuality,
+      matchThreshold: req.body.matchThreshold,
+      enableLivenessCheck: req.body.enableLivenessCheck,
+      mockMode: req.body.mockMode,
+    };
+    Object.keys(allowed).forEach((k) => allowed[k] === undefined && delete allowed[k]);
+
+    const updated = await BiometricConfig.findOneAndUpdate(
+      { key: 'default' },
+      { $set: { key: 'default', ...allowed } },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    res.json(updated);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.get('/biometric/devices', async (req, res) => {
+  try {
+    const cfg = await getActiveBiometricConfig();
+    const devices = await biometricAdapterManager.discoverAll(cfg);
+    res.json({
+      devices,
+      activeDevice: devices[0] || null,
+      config: cfg,
+    });
+  } catch (error) {
+    res.status(500).json({ devices: [], activeDevice: null, error: error.message });
+  }
+});
+
+router.post('/biometric/capture', async (req, res) => {
+  try {
+    const cfg = await getActiveBiometricConfig();
+    const runtimeCfg = req.body.preferredAdapter ? { ...cfg, preferredAdapter: req.body.preferredAdapter } : cfg;
+    const timeout = parseInt(req.body.timeout || '10000', 10);
+    const quality = parseInt(req.body.quality || String(cfg.minQuality || 60), 10);
+
+    const result = await biometricAdapterManager.capture(runtimeCfg, { timeout, quality });
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      errorCode: -1,
+      errorDescription: error.message || 'Biometric capture error',
+    });
+  }
+});
+
+router.post('/biometric/match', async (req, res) => {
+  try {
+    const { probe, candidate, adapterHint, excludeEmployeeId, threshold } = req.body;
+    if (!probe) {
+      return res.status(400).json({ isMatch: false, score: 0, error: 'probe template is required' });
+    }
+
+    const cfg = await getActiveBiometricConfig();
+    const effectiveThreshold = Number(threshold ?? cfg.matchThreshold ?? 55);
+
+    // 1:1 Match Mode when candidate template is supplied
+    if (candidate) {
+      const m = await biometricAdapterManager.matchTemplates(probe, candidate, {
+        threshold: effectiveThreshold,
+        adapterHint: adapterHint || cfg.preferredAdapter || 'auto',
+      });
+      return res.json(m);
+    }
+
+    // 1:N Identification Mode across stored active Fingerprint records
+    const query = { isActive: { $ne: false } };
+    if (excludeEmployeeId) {
+      query.employeeId = { $ne: String(excludeEmployeeId).trim().toUpperCase() };
+    }
+    const records = await Fingerprint.find(query).lean();
+
+    let bestMatch = null;
+    let bestFinger = null;
+    let bestScore = 0;
+    let bestEngine = 'none';
+
+    for (const rec of records) {
+      const probes = [
+        { finger: rec.finger1?.fingerName || 'Primary Touch', tpl: rec.finger1?.template || rec.finger1?.isoTemplate },
+        ...(rec.finger1?.samples || []).map((s) => ({
+          finger: rec.finger1?.fingerName || 'Primary Touch',
+          tpl: s.template || s.isoTemplate,
+        })),
+        { finger: rec.finger2?.fingerName || 'Backup Touch', tpl: rec.finger2?.template || rec.finger2?.isoTemplate },
+        ...(rec.finger2?.samples || []).map((s) => ({
+          finger: rec.finger2?.fingerName || 'Backup Touch',
+          tpl: s.template || s.isoTemplate,
+        })),
+      ].filter((p) => Boolean(p.tpl));
+
+      for (const p of probes) {
+        const resMatch = await biometricAdapterManager.matchTemplates(probe, p.tpl, {
+          threshold: effectiveThreshold,
+          adapterHint: adapterHint || rec.adapterType || 'auto',
+        });
+        if (resMatch.isMatch && resMatch.score > bestScore) {
+          bestScore = resMatch.score;
+          bestMatch = rec;
+          bestFinger = p.finger;
+          bestEngine = resMatch.engine;
+          if (bestScore >= 95) break;
+        }
+      }
+      if (bestScore >= 95) break;
+    }
+
+    return res.json({
+      isMatch: Boolean(bestMatch),
+      score: bestScore,
+      engine: bestEngine,
+      matchedRecord: bestMatch,
+      matchedFinger: bestFinger,
+    });
+  } catch (error) {
+    res.status(500).json({ isMatch: false, score: 0, error: error.message });
+  }
+});
+
+// Backwards-compatible aliases forwarding /api/mantra/* to Universal Biometric Adapter Manager
 router.get('/mantra/info', async (req, res) => {
-  // 1. Try Port 11100 (MFS110 RD Service)
   try {
-    const rawXml = await new Promise((resolve, reject) => {
-      const r = http.request({
-        hostname: '127.0.0.1',
-        port: 11100,
-        path: '/rd/info',
-        method: 'DEVICEINFO',
-        headers: { Connection: 'close' },
-        timeout: 1500,
-      }, (response) => {
-        let data = '';
-        response.on('data', chunk => data += chunk);
-        response.on('end', () => resolve(data));
-      });
-      r.on('error', reject);
-      r.on('timeout', () => { r.destroy(); reject(new Error('timeout')); });
-      r.end();
-    });
-
-    if (rawXml && rawXml.includes('DeviceInfo')) {
-      const miMatch = rawXml.match(/mi="([^"]+)"/);
-      const srnoMatch = rawXml.match(/name="srno"\s+value="([^"]+)"/);
-      const devTypeMatch = rawXml.match(/name="device_type"\s+value="([^"]+)"/);
-      return res.json({
-        isConnected: true,
-        make: 'Mantra',
-        model: miMatch ? miMatch[1] : 'MFS110',
-        serialNo: srnoMatch ? srnoMatch[1] : '',
-        deviceType: devTypeMatch ? devTypeMatch[1] : 'L1',
-        port: 11100,
-        serviceType: 'RDService'
-      });
+    const cfg = await getActiveBiometricConfig();
+    const device = await biometricAdapterManager.resolveTargetDevice(cfg);
+    if (device) {
+      return res.json(device);
     }
-  } catch (e) {
-    // Port 11100 not responding, fall back
-  }
-
-  // 2. Try Port 8032 (MFS100 Client Service)
-  try {
-    const jsonRes = await new Promise((resolve, reject) => {
-      const r = http.request({
-        hostname: '127.0.0.1',
-        port: 8032,
-        path: '/mfs100/info',
-        method: 'GET',
-        headers: { Connection: 'close' },
-        timeout: 1500,
-      }, (response) => {
-        let data = '';
-        response.on('data', chunk => data += chunk);
-        response.on('end', () => resolve(data));
-      });
-      r.on('error', reject);
-      r.on('timeout', () => { r.destroy(); reject(new Error('timeout')); });
-      r.end();
+    return res.json({
+      isConnected: false,
+      make: 'Universal Sensor',
+      model: 'ZKTeco Live20M / RD',
+      serialNo: '',
+      error: 'No fingerprint sensor detected. Check USB/UART cable or Diagnostics settings.',
     });
-
-    if (jsonRes) {
-      const parsed = JSON.parse(jsonRes);
-      return res.json({
-        isConnected: true,
-        make: parsed.DeviceInfo?.Make || 'Mantra',
-        model: parsed.DeviceInfo?.Model || 'MFS100',
-        serialNo: parsed.DeviceInfo?.SerialNo || '',
-        port: 8032,
-        serviceType: 'ClientService'
-      });
-    }
-  } catch (e) {
-    // Both failed
+  } catch (error) {
+    res.json({ isConnected: false, error: error.message });
   }
-
-  return res.json({
-    isConnected: false,
-    make: 'Mantra',
-    model: 'MFS110',
-    serialNo: '',
-    error: 'Mantra RD Service not responding on port 11100 or 8032. Please ensure device is plugged in.'
-  });
 });
 
 router.post('/mantra/capture', async (req, res) => {
-  const timeoutMs = parseInt(req.body.timeout || '10000', 10);
-  const pidXml = `<PidOptions ver="1.0">
-  <Opts fCount="1" fType="0" iCount="0" pCount="0" format="0" pidVer="2.0" timeout="${timeoutMs}" env="P" posh="UNKNOWN" />
-  <Demo></Demo>
-  <CustOpts>
-    <Param name="mantrakey" value="" />
-  </CustOpts>
-</PidOptions>`;
-
-  // 1. Try Port 11100 (MFS110 RD Service)
   try {
-    const rawXml = await new Promise((resolve, reject) => {
-      const r = http.request({
-        hostname: '127.0.0.1',
-        port: 11100,
-        path: '/rd/capture',
-        method: 'CAPTURE',
-        headers: {
-          'Content-Type': 'text/xml',
-          'Content-Length': Buffer.byteLength(pidXml, 'utf8'),
-          'Connection': 'close'
-        },
-        timeout: timeoutMs + 3000,
-      }, (response) => {
-        let data = '';
-        response.on('data', chunk => data += chunk);
-        response.on('end', () => resolve(data));
-      });
-      r.on('error', reject);
-      r.on('timeout', () => { r.destroy(); reject(new Error('Capture timed out')); });
-      r.write(pidXml);
-      r.end();
-    });
-
-    if (rawXml) {
-      const errCodeMatch = rawXml.match(/errCode="([^"]+)"/);
-      const errInfoMatch = rawXml.match(/errInfo="([^"]+)"/);
-      const qScoreMatch = rawXml.match(/qScore="([^"]+)"/);
-      const nmPointsMatch = rawXml.match(/nmPoints="([^"]+)"/);
-      const dataMatch = rawXml.match(/<Data[^>]*>([\s\S]*?)<\/Data>/);
-      const hmacMatch = rawXml.match(/<Hmac>([\s\S]*?)<\/Hmac>/);
-
-      const errCode = errCodeMatch ? parseInt(errCodeMatch[1], 10) : -1;
-      const success = errCode === 0;
-
-      return res.json({
-        success,
-        errorCode: errCode,
-        errorDescription: errInfoMatch ? errInfoMatch[1] : (success ? 'Success' : 'Capture failed'),
-        quality: qScoreMatch ? parseInt(qScoreMatch[1], 10) : 0,
-        nmPoints: nmPointsMatch ? parseInt(nmPointsMatch[1], 10) : 0,
-        isoTemplate: dataMatch ? dataMatch[1].trim() : '',
-        hmac: hmacMatch ? hmacMatch[1].trim() : '',
-        bitmapData: '', // RD Service sends template data
-        model: 'MFS110'
-      });
-    }
-  } catch (e) {
-    if (e.message && e.message.includes('timed out')) {
-      return res.json({
-        success: false,
-        errorCode: 700,
-        errorDescription: 'Capture timed out',
-        quality: 0,
-        isoTemplate: '',
-        bitmapData: '',
-        model: 'MFS110'
-      });
-    }
-    // Port 11100 failed or not running, try Port 8032 (MFS100)
-  }
-
-  // 2. Try Port 8032 (MFS100 Client Service)
-  try {
-    const payload = JSON.stringify({ Quality: 60, TimeOut: Math.round(timeoutMs / 1000) });
-    const jsonRes = await new Promise((resolve, reject) => {
-      const r = http.request({
-        hostname: '127.0.0.1',
-        port: 8032,
-        path: '/mfs100/capture',
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(payload, 'utf8'),
-          'Connection': 'close'
-        },
-        timeout: timeoutMs + 3000,
-      }, (response) => {
-        let data = '';
-        response.on('data', chunk => data += chunk);
-        response.on('end', () => resolve(data));
-      });
-      r.on('error', reject);
-      r.on('timeout', () => { r.destroy(); reject(new Error('Capture timed out')); });
-      r.write(payload);
-      r.end();
-    });
-
-    if (jsonRes) {
-      const parsed = JSON.parse(jsonRes);
-      const success = parsed.ErrorCode === 0 || parsed.ErrorCode === '0';
-      return res.json({
-        success,
-        errorCode: parsed.ErrorCode,
-        errorDescription: parsed.ErrorDescription || (success ? 'Success' : 'Failed'),
-        quality: parsed.Quality || 0,
-        isoTemplate: parsed.IsoTemplate || '',
-        bitmapData: parsed.BitmapData ? `data:image/bmp;base64,${parsed.BitmapData}` : '',
-        model: 'MFS100'
-      });
-    }
-  } catch (err) {
-    return res.json({
+    const cfg = await getActiveBiometricConfig();
+    const timeout = parseInt(req.body.timeout || '10000', 10);
+    const quality = parseInt(req.body.quality || String(cfg.minQuality || 60), 10);
+    const result = await biometricAdapterManager.capture(cfg, { timeout, quality });
+    res.json(result);
+  } catch (error) {
+    res.json({
       success: false,
       errorCode: -1,
-      errorDescription: err.message || 'Mantra communication error'
+      errorDescription: error.message || 'Sensor communication error',
     });
   }
 });

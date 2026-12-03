@@ -4,6 +4,7 @@ import { canteenService, DEFAULT_MEAL_SLOTS } from '../../services/canteenServic
 import { apiClient } from '../../services/apiClient';
 import { soundEngine } from '../../services/soundEngine';
 import { FingerprintScannerHUD } from './FingerprintScannerHUD';
+import { FaceScannerHUD, type FaceScannerHUDHandle } from './FaceScannerHUD';
 import { ThermalReceipt, type ThermalReceiptHandle } from '../printer/ThermalReceipt';
 import {
   Printer,
@@ -19,7 +20,8 @@ import {
   Calendar,
   UtensilsCrossed,
   Building,
-  Scan,
+  Camera,
+  Fingerprint as FingerprintIcon,
   ChevronUp,
   ChevronDown,
   Star,
@@ -52,6 +54,11 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
   const [currentDateStr, setCurrentDateStr] = useState<string>('');
   const [activeSlotName, setActiveSlotName] = useState<MealSlotName>('Lunch');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+
+  // Biometric verification mode: 'fingerprint' (Touch ID) or 'face' (Camera)
+  const [authMode, setAuthMode] = useState<'fingerprint' | 'face'>('fingerprint');
+  const [verifiedByMode, setVerifiedByMode] = useState<'fingerprint' | 'face'>('fingerprint');
+  const faceHudRef = useRef<FaceScannerHUDHandle | null>(null);
 
   // Snapshot or biometric identifier
   const [capturedSnapshot, setCapturedSnapshot] = useState<string | null>(null);
@@ -236,10 +243,11 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
     checkDuplicate();
   }, [checkDuplicate]);
 
-  // Callback when employee is verified by Mantra fingerprint scanner
-  const handleUserIdentified = useCallback((matchedEmployee: Employee) => {
+  // Callback when employee is verified by Fingerprint or Face ID
+  const handleUserIdentified = useCallback((matchedEmployee: Employee, mode: 'fingerprint' | 'face' = 'fingerprint') => {
     if (kioskStep === 'VERIFIED' || isScanVerified) return;
     soundEngine.playVerificationChime();
+    setVerifiedByMode(mode);
     setCurrentEmployee(matchedEmployee);
     setIsScanVerified(true);
     setVerificationError(null);
@@ -252,19 +260,42 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
     }, 500);
   }, [kioskStep, isScanVerified]);
 
-  // Stable callbacks for FingerprintScannerHUD to prevent any re-render flickering
+  // Stable callbacks for FingerprintScannerHUD and FaceScannerHUD
   const handleHUDIdentified = useCallback((emp: Employee) => {
     setVerificationError(null);
-    handleUserIdentified(emp);
+    handleUserIdentified(emp, 'fingerprint');
   }, [handleUserIdentified]);
+
+  const handleFaceIdentified = useCallback((emp: Employee) => {
+    setVerificationError(null);
+    try {
+      const snap = faceHudRef.current?.captureSnapshot() || '';
+      if (snap) setCapturedSnapshot(snap);
+      faceHudRef.current?.stopCamera();
+    } catch {
+      // ignore snapshot errors
+    }
+    handleUserIdentified(emp, 'face');
+  }, [handleUserIdentified]);
+
+  const handleSwitchAuthMode = useCallback((nextMode: 'fingerprint' | 'face') => {
+    if (nextMode === authMode) return;
+    soundEngine.playSelectSound();
+    setVerificationError(null);
+    if (authMode === 'face') {
+      faceHudRef.current?.stopCamera();
+    }
+    setAuthMode(nextMode);
+  }, [authMode]);
 
   const handleHUDError = useCallback((err: string) => {
     setVerificationError(err);
     setTimeout(() => setVerificationError(null), 3500);
   }, []);
 
-  // Reset back to Fingerprint Scan view (Step 1)
+  // Reset back to Biometric Scan view (Step 1)
   const handleResetToScan = useCallback(() => {
+    faceHudRef.current?.stopCamera();
     setKioskStep('SCANNING');
     setIsScanVerified(false);
     setCurrentEmployee(null);
@@ -529,27 +560,78 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
             );
           })()}
 
-          {/* Centered Biometric Authentication Box (Mantra USB Fingerprint Scanner) */}
+          {/* Centered Biometric Authentication Box (Touch ID / Camera Face ID Switchable) */}
           <div className="w-full bg-white border border-slate-200 rounded-3xl p-3 sm:p-4 shadow-sm flex flex-col items-center gap-2.5">
-            <div className="w-full flex items-center justify-between pb-1.5 border-b border-slate-100">
+            <div className="w-full flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
               <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                <Scan className="w-4 h-4 text-emerald-600" />
-                <span>Touch ID Authentication</span>
+                {authMode === 'fingerprint' ? (
+                  <FingerprintIcon className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <Camera className="w-4 h-4 text-emerald-600" />
+                )}
+                <span>
+                  {authMode === 'fingerprint' ? 'Touch ID Authentication' : 'Face ID Authentication'}
+                </span>
               </span>
+
               <div className="flex items-center gap-2">
                 <span className="text-[10px] font-mono text-slate-500 hidden sm:inline">
                   {currentTimeStr} • Live Roster Matching
                 </span>
+
+                {/* Compact Dual-Mode Icon Switch Button (Fingerprint <-> Camera) */}
+                <div
+                  className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200 shadow-2xs"
+                  role="group"
+                  aria-label="Swap Verification Mode"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchAuthMode('fingerprint')}
+                    title="Use Fingerprint Scanner (Touch ID)"
+                    className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      authMode === 'fingerprint'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800 hover:bg-white/70'
+                    }`}
+                  >
+                    <FingerprintIcon className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Touch</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchAuthMode('face')}
+                    title="Use Camera (Face ID)"
+                    className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      authMode === 'face'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800 hover:bg-white/70'
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Face</span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* Mantra USB Fingerprint Scanner HUD */}
-            <FingerprintScannerHUD
-              employees={employees}
-              fingerprints={fingerprints}
-              onUserIdentified={handleHUDIdentified}
-              onError={handleHUDError}
-            />
+            {authMode === 'fingerprint' ? (
+              <FingerprintScannerHUD
+                employees={employees}
+                fingerprints={fingerprints}
+                onUserIdentified={handleHUDIdentified}
+                onError={handleHUDError}
+              />
+            ) : (
+              <FaceScannerHUD
+                ref={faceHudRef}
+                knownEmployees={employees}
+                isScanning={isDispensing}
+                isVerified={isScanVerified}
+                onUserIdentified={handleFaceIdentified}
+                onFaceNotRegistered={handleHUDError}
+              />
+            )}
           </div>
 
           {/* Verification Error Alert if person is NOT registered */}
@@ -614,22 +696,26 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
                 <div className="flex items-center space-x-2">
                   <BadgeCheck className="w-5 h-5 text-emerald-600 shrink-0" />
                   <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-600 text-white font-bold">
-                    TOUCH ID VERIFIED
+                    {verifiedByMode === 'face' ? 'FACE ID VERIFIED' : 'TOUCH ID VERIFIED'}
                   </span>
                 </div>
                 <span className="text-[10px] font-mono text-emerald-700 font-bold">
-                  99.4% Match
+                  Biometric Verified
                 </span>
               </div>
 
               {/* Photo & Name Tag */}
               <div className="flex items-center space-x-3 pt-0.5">
-                <div className="relative w-16 h-16 sm:w-18 sm:h-18 rounded-2xl overflow-hidden border-2 border-emerald-500 shadow-xs shrink-0">
-                  <img
-                    src={capturedSnapshot || currentEmployee.photo}
-                    alt={currentEmployee.name}
-                    className="w-full h-full object-cover"
-                  />
+                <div className="relative w-16 h-16 sm:w-18 sm:h-18 rounded-2xl overflow-hidden border-2 border-emerald-500 shadow-xs shrink-0 bg-slate-100 flex items-center justify-center">
+                  {capturedSnapshot || currentEmployee.photo ? (
+                    <img
+                      src={capturedSnapshot || currentEmployee.photo}
+                      alt={currentEmployee.name}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <User className="w-8 h-8 text-slate-400" />
+                  )}
                   <span className="absolute bottom-1 right-1 p-0.5 bg-emerald-600 text-white rounded-full">
                     <Check className="w-3 h-3" />
                   </span>

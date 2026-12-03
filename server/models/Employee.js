@@ -32,6 +32,18 @@ const EmployeeSchema = new mongoose.Schema(
       type: [Number],
       default: null, // 128-dimensional floating point vector
     },
+    has_fingerprint: {
+      type: Boolean,
+      default: false,
+    },
+    fingerprint_sensor: {
+      type: String,
+      default: '', // e.g. 'ZKTeco Live20M', 'Mantra MFS110'
+    },
+    biometric_modes: {
+      type: [String],
+      default: [], // e.g. ['FACE', 'FINGERPRINT']
+    },
     confidence_score: {
       type: Number,
       default: 0.98,
