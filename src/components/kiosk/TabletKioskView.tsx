@@ -455,10 +455,10 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
       {/* TOP HEADER: Matches Both Sketches                                 */}
       {/* Left: "Smartcanteen OS", Right: Fullscreen icon & Admin icon (👤) */}
       {/* ================================================================= */}
-      <div className="bg-white border border-slate-200 px-4 sm:px-6 py-2.5 sm:py-3 rounded-2xl sm:rounded-3xl flex items-center justify-between shadow-sm shrink-0">
+      <div className="bg-white border border-slate-200 px-4 sm:px-6 py-2.5 sm:py-3 rounded-2xl sm:rounded-3xl flex items-center justify-between shadow-sm shrink-0 relative">
         
         {/* Left: Esstee Exports India Private Limited */}
-        <div className="flex items-center space-x-3">
+        <div className="flex items-center space-x-3 z-10">
           <span className="w-3 h-3 rounded-full bg-emerald-500 animate-ping mr-0.5 shrink-0"></span>
           <div className="flex flex-col">
             <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight font-sans leading-none">
@@ -468,9 +468,15 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
               India Private Limited
             </span>
           </div>
-          <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 hidden sm:inline-block ml-1">
-            Smart Canteen System
-          </span>
+        </div>
+
+        {/* Center: Exact Suvayum Logo (True Center, Large, Transparent PNG) */}
+        <div className="flex items-center justify-center select-none pointer-events-none absolute left-1/2 -translate-x-1/2">
+          <img
+            src="/suvayum-logo.png"
+            alt="Suvayum"
+            className="h-14 sm:h-16 md:h-20 w-auto object-contain"
+          />
         </div>
 
         {/* Right: Fullscreen icon [ ] and Admin icon (👤) */}
@@ -511,50 +517,160 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
           {(() => {
             const activeSlot = mealSlots.find((s) => s.name === activeSlotName) || mealSlots[0];
             if (!activeSlot) return null;
+
+            const format12h = (hhmm?: string) => {
+              const [hRaw, mRaw] = (hhmm || '00:00').split(':').map(Number);
+              const h = Number.isFinite(hRaw) ? hRaw : 0;
+              const m = Number.isFinite(mRaw) ? mRaw : 0;
+              const period = h >= 12 ? 'PM' : 'AM';
+              const h12 = h % 12 === 0 ? 12 : h % 12;
+              return {
+                time: `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')}`,
+                period,
+              };
+            };
+
+            const startParts = format12h(activeSlot.startTime);
+            const endParts = format12h(activeSlot.endTime);
+            const tamilLabel =
+              activeSlot.name === 'Tiffin' || activeSlot.tamilDisplayName === 'டிபன்'
+                ? 'காலை உணவு'
+                : activeSlot.tamilDisplayName ||
+                  (activeSlot.name === 'Lunch' ? 'மதிய உணவு' : 'தேநீர் & ஸ்நாக்ஸ்');
+            const mealCost = activeSlot.rate ?? activeSlot.cost ?? 40;
+            const slotLower = activeSlot.name.toLowerCase();
+
             return (
-              <div className="w-full bg-gradient-to-r from-emerald-50/90 via-white to-amber-50/50 border-2 border-emerald-300 rounded-2xl sm:rounded-3xl p-2.5 sm:p-3 shadow-sm flex flex-col gap-1 shrink-0">
-                <div className="flex items-center justify-between gap-2 border-b border-emerald-100 pb-1.5">
-                  <div className="flex items-center space-x-2">
-                    <span className="text-xl sm:text-2xl">{activeSlot.emoji}</span>
-                    <div>
-                      <div className="flex items-center space-x-2">
-                        <span className="font-black text-slate-900 text-sm sm:text-base tracking-tight">
-                          {activeSlot.name}
-                        </span>
-                        {activeSlot.tamilDisplayName && (
-                          <span className="text-xs sm:text-sm font-black text-emerald-800 bg-emerald-100/90 px-2 py-0.5 rounded-md border border-emerald-300">
-                            {activeSlot.name === 'Tiffin' || activeSlot.tamilDisplayName === 'டிபன்' ? 'காலை உணவு' : activeSlot.tamilDisplayName}
+              <div className="w-full relative overflow-hidden rounded-[22px] border-2 border-[#0A4D24] bg-[#FCFDF9] shadow-sm shrink-0 px-3 py-1.5 sm:px-5 sm:py-2">
+                {/* Left Curved Dark Green + Orange Accent Wave */}
+                <svg
+                  viewBox="0 0 180 220"
+                  preserveAspectRatio="none"
+                  className="hidden sm:block absolute left-0 top-0 h-full w-28 sm:w-32 pointer-events-none select-none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M0,0 L152,0 C118,85 112,155 64,220 L0,220 Z"
+                    fill="#F97316"
+                  />
+                  <path
+                    d="M0,0 L140,0 C106,85 100,155 52,220 L0,220 Z"
+                    fill="#0A4D24"
+                  />
+                </svg>
+
+                <div className="relative z-10 flex flex-col gap-1.5">
+                  {/* Upper Row: Left Circular Badge + Center Title/Timing/Cost + Top-Right Serving Now */}
+                  <div className="flex flex-col sm:flex-row items-center gap-2.5">
+                    {/* Circular Meal Illustration Badge */}
+                    <div className="w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] rounded-full bg-white border-2 border-[#166534] ring-2 ring-[#F97316] shadow-sm flex items-center justify-center shrink-0 sm:ml-1 overflow-hidden">
+                      {slotLower.includes('tiffin') || slotLower.includes('breakfast') ? (
+                        <img
+                          src="/tiffin-icon.jpg"
+                          alt="Tiffin"
+                          className="w-full h-full object-cover scale-105"
+                        />
+                      ) : slotLower.includes('lunch') ? (
+                        <img
+                          src="/lunch-icon.jpg"
+                          alt="Lunch"
+                          className="w-full h-full object-cover scale-105"
+                        />
+                      ) : (
+                        <img
+                          src="/tea-snacks-icon.jpg"
+                          alt="Tea and Snacks"
+                          className="w-full h-full object-cover scale-105"
+                        />
+                      )}
+                    </div>
+
+                    {/* Right Content Block */}
+                    <div className="flex-1 w-full flex flex-col gap-2">
+                      {/* Title Row (Centered) + Serving Now Pill (Top Right) */}
+                      <div className="relative flex flex-col sm:flex-row items-center justify-center gap-1.5">
+                        <div className="flex flex-col items-center text-center">
+                          <svg viewBox="0 0 28 18" className="w-5 h-3.5" fill="none" aria-hidden="true">
+                            <path d="M14 16C8 14 4 8 6 2C12 3 15 8 14 16Z" fill="#16A34A" />
+                            <path d="M14 16C18 13 22 9 22 4C17 5 14 9 14 16Z" fill="#4ADE80" />
+                          </svg>
+                          <h2 className="text-xl sm:text-2xl font-black text-[#0A3318] tracking-tight leading-none font-serif">
+                            {activeSlot.name}
+                          </h2>
+                          <div className="flex items-center justify-center gap-2 w-56 sm:w-64 mt-1">
+                            <span className="h-px flex-1 bg-[#F97316]/70" />
+                            <span className="px-3.5 py-0.5 rounded-full bg-[#F97316] text-white text-xs font-bold shadow-2xs shrink-0">
+                              {tamilLabel}
+                            </span>
+                            <span className="h-px flex-1 bg-[#F97316]/70" />
+                          </div>
+                        </div>
+
+                        <div className="sm:absolute sm:right-0 sm:top-0 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#ECF7D9] border border-[#65A30D] text-[#0A3318] text-xs font-bold shadow-2xs shrink-0">
+                          <span className="w-4 h-4 rounded-full bg-[#65A30D] text-white flex items-center justify-center shrink-0">
+                            <CheckCircle className="w-3 h-3" />
                           </span>
-                        )}
+                          <span className="w-px h-3.5 bg-[#65A30D]/40" />
+                          <span>Serving Now</span>
+                        </div>
                       </div>
-                      <div className="text-[11px] font-mono text-slate-600 font-bold flex flex-wrap items-center gap-2 mt-0.5">
-                        <span className="flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-emerald-600" />
-                          <span>Serving Timing: <strong>From {activeSlot.startTime} to {activeSlot.endTime}</strong></span>
-                        </span>
-                        <span>•</span>
-                        <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                          Meal Cost: <strong>₹{activeSlot.rate ?? activeSlot.cost ?? 40}</strong>
-                        </span>
+
+                      {/* Timing & Meal Cost Row */}
+                      <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-2 pt-0.5">
+                        <div className="flex items-center justify-center gap-2.5">
+                          <Clock className="w-6 h-6 text-[#16A34A] shrink-0" />
+                          <span className="w-px h-7 bg-[#0A3318]/20 hidden sm:inline-block" />
+                          <div className="flex flex-col">
+                            <span className="text-[11px] font-semibold text-slate-600 leading-tight">
+                              Serving Timing
+                            </span>
+                            <div className="flex items-center gap-1 text-sm sm:text-base font-black text-[#0A3318] font-mono">
+                              <span>{startParts.time}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-[#0A3318] text-white text-[9px] font-bold leading-none">
+                                {startParts.period}
+                              </span>
+                              <span>–</span>
+                              <span>{endParts.time}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-[#0A3318] text-white text-[9px] font-bold leading-none">
+                                {endParts.period}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <span className="hidden sm:inline-block w-px h-7 bg-[#0A3318]/25" />
+
+                        <div className="flex items-center justify-center gap-2.5">
+                          <svg viewBox="0 0 28 28" className="w-6 h-6 text-[#16A34A] shrink-0" fill="none" aria-hidden="true">
+                            <ellipse cx="11" cy="9" rx="7" ry="3" stroke="currentColor" strokeWidth="2" />
+                            <path d="M4 9V19C4 20.7 7.1 22 11 22C14.9 22 18 20.7 18 19V9" stroke="currentColor" strokeWidth="2" />
+                            <path d="M4 14C4 15.7 7.1 17 11 17C14.9 17 18 15.7 18 14" stroke="currentColor" strokeWidth="2" />
+                            <ellipse cx="19" cy="14" rx="5.5" ry="2.2" fill="#FCFDF9" stroke="currentColor" strokeWidth="1.8" />
+                            <path d="M13.5 14V21.5C13.5 22.8 16 23.8 19 23.8C22 23.8 24.5 22.8 24.5 21.5V14" stroke="currentColor" strokeWidth="1.8" />
+                          </svg>
+                          <span className="text-[11px] font-semibold text-slate-600 leading-tight">
+                            Meal Cost
+                          </span>
+                          <span className="px-4 py-0.5 rounded-lg bg-[#DCF2D2] text-[#0A3318] font-black text-base sm:text-lg leading-tight">
+                            ₹{mealCost}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center space-x-1.5">
-                    <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-emerald-600 text-white shadow-2xs">
-                      ● Serving Now
+                  {/* Bottom Menu Bar (starts after left curve) */}
+                  <div className="sm:ml-24 bg-white border border-[#166534]/35 rounded-full px-3.5 py-1 flex items-center gap-2.5 shadow-2xs">
+                    <UtensilsCrossed className="w-4 h-4 text-[#16A34A] shrink-0" />
+                    <span className="w-px h-3.5 bg-[#0A3318]/25 shrink-0" />
+                    <span className="font-black text-[#0A3318] text-[11px] sm:text-xs shrink-0">
+                      MENU / உணவு:
                     </span>
+                    <span className="w-px h-3.5 bg-[#0A3318]/25 shrink-0" />
+                    <p className="font-semibold text-slate-800 text-xs leading-snug font-sans truncate sm:whitespace-normal">
+                      {activeSlot.description ? activeSlot.description : 'Menu ready • Available at counter'}
+                    </p>
                   </div>
-                </div>
-
-                <div className="flex items-start space-x-1.5 text-xs text-slate-700 pt-0.5">
-                  <span className="font-bold text-emerald-900 shrink-0 text-[11px] uppercase tracking-wider flex items-center gap-1">
-                    <UtensilsCrossed className="w-3 h-3 text-emerald-600" />
-                    <span>Menu / உணவு:</span>
-                  </span>
-                  <p className="font-semibold text-slate-800 text-xs sm:text-sm leading-snug font-sans">
-                    {activeSlot.description ? activeSlot.description : 'Menu ready • Available at counter'}
-                  </p>
                 </div>
               </div>
             );
