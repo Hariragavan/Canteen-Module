@@ -349,7 +349,7 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
         className="relative flex flex-col items-center justify-center my-2 cursor-pointer group"
       >
         <div
-          className={`relative w-44 h-44 sm:w-52 sm:h-52 rounded-full flex items-center justify-center transition-all duration-200 shadow-lg overflow-hidden ${
+          className={`relative w-52 h-52 sm:w-64 sm:h-64 rounded-full flex items-center justify-center transition-all duration-200 shadow-lg overflow-hidden ${
             scanState === 'DISCONNECTED'
               ? 'ring-4 ring-rose-300 bg-rose-50/70 text-rose-500'
               : scanState === 'INITIALIZING'

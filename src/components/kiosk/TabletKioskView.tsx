@@ -505,7 +505,7 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
       {/* Top Banner (Serving Timing & Today's Menu) + Camera Viewfinder    */}
       {/* ================================================================= */}
       {kioskStep === 'SCANNING' && (
-        <div className="w-full flex-1 flex flex-col items-center justify-center gap-2 sm:gap-2.5 py-1 animate-in fade-in duration-300 max-w-xl mx-auto min-h-0">
+        <div className="w-full flex-1 flex flex-col items-center justify-start pt-3 sm:pt-6 gap-3 sm:gap-4 py-2 animate-in fade-in duration-300 max-w-2xl lg:max-w-3xl mx-auto min-h-0">
           
           {/* Top Live Serving Timing & Today's Menu Banner */}
           {(() => {
@@ -561,7 +561,7 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
           })()}
 
           {/* Centered Biometric Authentication Box (Touch ID / Camera Face ID Switchable) */}
-          <div className="w-full bg-white border border-slate-200 rounded-3xl p-3 sm:p-4 shadow-sm flex flex-col items-center gap-2.5">
+          <div className="w-full bg-white border border-slate-200 rounded-3xl p-4 sm:p-6 shadow-sm flex flex-col items-center gap-3">
             <div className="w-full flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
               <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                 {authMode === 'fingerprint' ? (
@@ -633,6 +633,20 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
                 onFaceNotRegistered={handleHUDError}
               />
             )}
+          </div>
+
+          <div className="w-full text-center pt-1">
+            <span className="text-[11px] font-medium text-slate-400">
+              Powered by{' '}
+              <a
+                href="https://texplus-booklet.vercel.app/booklet"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold text-emerald-700 hover:underline"
+              >
+                TEXPLUS
+              </a>
+            </span>
           </div>
 
           {/* Verification Error Alert if person is NOT registered */}

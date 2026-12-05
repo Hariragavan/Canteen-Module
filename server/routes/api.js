@@ -246,10 +246,12 @@ router.patch('/orders/:orderUuid/serve', async (req, res) => {
       });
     }
 
-    const servedTimeStr = new Date().toLocaleTimeString([], {
+    const servedTimeStr = new Date().toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
+      hour12: false,
     });
 
     order.status = 'SERVED';
@@ -1341,7 +1343,12 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
       );
       const startToken = counter.seq - Number(qty || 1) + 1;
       const now = new Date();
-      const issuedAt = now.toTimeString().slice(0, 5);
+      const issuedAt = now.toLocaleTimeString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
       for (let i = 0; i < Number(qty || 1); i++) {
         const orderDoc = await Order.create({
           token: startToken + i,

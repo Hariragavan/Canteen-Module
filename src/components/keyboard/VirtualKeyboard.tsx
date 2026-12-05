@@ -286,7 +286,7 @@ export const VirtualKeyboard: React.FC = () => {
       {/* ================================================================= */}
       {/* 1. COMPACT CIRCULAR BUTTON IN LEFT CORNER (ONLY KEYBOARD ICON)    */}
       {/* ================================================================= */}
-      <div className="fixed bottom-4 left-4 sm:bottom-6 sm:left-6 z-50 print:hidden select-none">
+      <div className="fixed bottom-4 left-4 sm:bottom-6 sm:left-6 z-[120] print:hidden select-none">
         <button
           type="button"
           onClick={() => {
@@ -316,7 +316,7 @@ export const VirtualKeyboard: React.FC = () => {
               ? { left: `${position.x}px`, top: `${position.y}px` }
               : { left: '50%', transform: 'translateX(-50%)', bottom: '16px' }
           }
-          className="fixed z-50 w-[96vw] max-w-xl print:hidden select-none animate-in fade-in zoom-in-95 duration-150"
+          className="fixed z-[120] w-[96vw] max-w-xl print:hidden select-none animate-in fade-in zoom-in-95 duration-150"
         >
           <div className="bg-slate-100/98 backdrop-blur-md border border-slate-300 rounded-2xl shadow-xl shadow-slate-900/15 flex flex-col overflow-hidden text-slate-800">
             

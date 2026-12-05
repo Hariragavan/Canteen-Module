@@ -76,15 +76,15 @@
   display: none;
 }
 
-/* TVS RP 3230 ABW Thermal Printer 80mm Print Media Query */
+/* TVS RP 3230 ABW Thermal Printer 80mm x 90mm Print Media Query */
 @page {
-  size: 80mm auto;
+  size: 80mm 90mm;
   margin: 0 !important;
 }
 
 @media print {
   @page {
-    size: 80mm auto;
+    size: 80mm 90mm;
     margin: 0 !important;
   }
 
