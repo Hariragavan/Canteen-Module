@@ -76,58 +76,67 @@
   display: none;
 }
 
-/* TVS RP 3230 ABW Thermal Printer 80mm Roll Print Media Query (auto height = no extra blank paper) */
+/* POS-80 / 80mm Roll (72mm printable area, auto height = cut right after slip without extra paper) */
 @page {
-  size: 80mm auto;
+  size: 72mm auto;
   margin: 0 !important;
 }
 
 @media print {
   @page {
-    size: 80mm auto;
+    size: 72mm auto;
     margin: 0 !important;
   }
 
-  html, body {
+  html,
+  body,
+  body.min-h-screen {
     margin: 0 !important;
     padding: 0 !important;
+    width: 72mm !important;
+    min-width: 72mm !important;
+    max-width: 72mm !important;
     height: auto !important;
     min-height: 0 !important;
     background: #ffffff !important;
     color: #000000 !important;
-    width: 100% !important;
-    overflow: visible !important;
+    overflow: hidden !important;
   }
 
-  /* When printing receipts, hide everything except the dedicated print portal */
+  /* Hide app root and everything except the dedicated single-slip print portal */
+  #root,
   body.has-receipt-print > *:not(#canteen-print-portal) {
     display: none !important;
   }
 
+  /* Keep portal in normal document flow (position: static) so Chrome shrinks page height tightly to slip content */
   body.has-receipt-print #canteen-print-portal,
   #canteen-print-portal {
     display: block !important;
-    position: absolute !important;
-    left: 0 !important;
-    top: 0 !important;
+    position: static !important;
     width: 72mm !important;
     max-width: 72mm !important;
-    margin: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 auto !important;
     padding: 0 !important;
     box-sizing: border-box !important;
     background: #ffffff !important;
     color: #000000 !important;
     box-shadow: none !important;
     border: none !important;
+    overflow: hidden !important;
   }
 
-  /* Exactly 1 slip per print job: strictly portrait, fits 80mm roll paper width */
+  /* Centered 68mm content inside POS-80 72mm printable width; tight bottom edge */
   .tvs-slip-page {
     display: block !important;
-    width: 72mm !important;
-    max-width: 72mm !important;
-    margin: 0 !important;
-    padding: 0 !important;
+    width: 68mm !important;
+    max-width: 68mm !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 auto !important;
+    padding: 1mm 0 0 0 !important;
     box-sizing: border-box !important;
     background: #ffffff !important;
     color: #000000 !important;
@@ -136,6 +145,8 @@
     box-shadow: none !important;
     page-break-inside: avoid !important;
     break-inside: avoid !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
   }
 }
 

@@ -23,13 +23,13 @@ const ThermalSlipContent: React.FC<{
   tamilMealName: string;
 }> = ({ ord, rateVal, formattedDate, formattedTime, tamilMealName }) => {
   return (
-    <div className="tvs-slip-page w-[275px] max-w-[280px] bg-white text-black font-sans px-1.5 py-1 print:p-0 print:m-0 select-none border-0 shadow-none outline-none">
+    <div className="tvs-slip-page w-[268px] max-w-[268px] bg-white text-black font-sans px-1 py-0.5 print:w-[68mm] print:max-w-[68mm] print:p-0 print:mx-auto select-none border-0 shadow-none outline-none">
       {/* Top 2-Column Side-by-Side Content */}
-      <div className="flex items-stretch justify-between gap-2">
+      <div className="flex items-stretch justify-between gap-1.5">
         {/* Left Column: esslee Logo, QR Code, ORD UUID */}
-        <div className="w-[124px] shrink-0 flex flex-col items-center text-left">
-          {/* esslee Logo - Elongated in top of QR code (replacing Campus Canteen) */}
-          <div className="flex items-center justify-center w-full mb-1 h-[40px] overflow-hidden">
+        <div className="w-[114px] print:w-[30mm] shrink-0 flex flex-col items-center text-left">
+          {/* esslee Logo - Elongated in top of QR code */}
+          <div className="flex items-center justify-center w-full mb-1 h-[34px] overflow-hidden">
             <img
               src={ESSLEE_LOGO_BASE64}
               alt="esslee"
@@ -41,7 +41,7 @@ const ThermalSlipContent: React.FC<{
           <div className="p-0.5 bg-white border-2 border-black flex items-center justify-center w-full aspect-square">
             <QRCodeSVG
               value={ord.orderUuid}
-              size={110}
+              size={104}
               level="M"
               includeMargin={false}
               fgColor="#000000"
@@ -50,34 +50,34 @@ const ThermalSlipContent: React.FC<{
           </div>
 
           {/* ORD UUID */}
-          <div className="text-[9.5px] font-mono font-medium text-black tracking-tighter mt-1 select-all break-all leading-tight w-full text-left">
+          <div className="text-[9px] font-mono font-medium text-black tracking-tighter mt-1 select-all break-all leading-tight w-full text-left">
             {ord.orderUuid}
           </div>
         </div>
 
         {/* Right Column: Rate Box, QTY, Food Type Box (Tamil & English) */}
-        <div className="flex-1 min-w-0 flex flex-col justify-between pl-1 text-left">
-          {/* Top Right: Big Amount Box [ RS: 40 ] - Number centered, bigger box and font */}
-          <div className="border-2 border-black py-1 px-1.5 flex items-center justify-center relative min-h-[82px] sm:min-h-[86px] w-full">
-            <span className="absolute top-1 left-1.5 text-xs sm:text-sm font-black text-black font-sans leading-none tracking-tight">
+        <div className="flex-1 min-w-0 flex flex-col justify-between pl-0.5 text-left">
+          {/* Top Right: Big Amount Box */}
+          <div className="border-2 border-black py-1 px-1.5 flex items-center justify-center relative min-h-[74px] w-full">
+            <span className="absolute top-1 left-1.5 text-xs font-black text-black font-sans leading-none tracking-tight">
               RS:
             </span>
-            <span className="text-[64px] sm:text-[70px] font-black text-black leading-none tracking-tight text-center">
+            <span className="text-[58px] font-black text-black leading-none tracking-tight text-center">
               {rateVal}
             </span>
           </div>
 
-          {/* QTY Box: only number, no (Slip 1 of 3) */}
-          <div className="border-2 border-black text-center py-0.5 px-1 font-black text-xs sm:text-sm text-black my-1">
+          {/* QTY Box */}
+          <div className="border-2 border-black text-center py-0.5 px-1 font-black text-xs text-black my-1">
             QTY: 1
           </div>
 
-          {/* Food Type Box: Attached at bottom with mt-auto, bigger Tamil & English text */}
-          <div className="border-2 border-black text-center py-1.5 px-1 flex flex-col justify-center mt-auto">
-            <div className="font-black text-[15px] sm:text-[16px] text-black leading-tight">
+          {/* Food Type Box */}
+          <div className="border-2 border-black text-center py-1 px-1 flex flex-col justify-center mt-auto">
+            <div className="font-black text-[14px] text-black leading-tight">
               {tamilMealName}
             </div>
-            <div className="border-t-2 border-black font-black text-base sm:text-lg text-black leading-tight pt-0.5 mt-0.5">
+            <div className="border-t-2 border-black font-black text-base text-black leading-tight pt-0.5 mt-0.5">
               {ord.meal}
             </div>
           </div>
@@ -85,19 +85,16 @@ const ThermalSlipContent: React.FC<{
       </div>
 
       {/* Spanning Info Below Columns: Token #, Name, ID & Time/Date */}
-      <div className="w-full mt-1.5 text-left">
-        {/* Token # */}
-        <div className="text-[22px] font-black text-black leading-tight tracking-tight">
+      <div className="w-full mt-1 text-left">
+        <div className="text-[20px] font-black text-black leading-tight tracking-tight">
           Token # {ord.token}
         </div>
 
-        {/* Name */}
-        <div className="text-sm font-bold text-black mt-0.5 leading-tight truncate">
+        <div className="text-xs font-bold text-black mt-0.5 leading-tight truncate">
           Name: {ord.name}
         </div>
 
-        {/* ID & Date/Time on same line */}
-        <div className="flex items-center justify-between text-xs font-bold text-black mt-1 leading-tight">
+        <div className="flex items-center justify-between text-[11px] font-bold text-black mt-0.5 leading-tight">
           <span>ID: {ord.userId}</span>
           <span className="font-sans font-bold">{formattedTime} | {formattedDate}</span>
         </div>
@@ -106,11 +103,11 @@ const ThermalSlipContent: React.FC<{
       {/* Bottom Dashed Separator Line */}
       <div className="w-full border-t border-dashed border-black my-1" />
 
-      {/* Footer Notice */}
-      <div className="w-full text-center text-[10px] font-sans font-bold text-black tracking-tight">
+      {/* Footer Notice (tight bottom edge, no trailing margin) */}
+      <div className="w-full text-center text-[9.5px] font-sans font-bold text-black leading-tight tracking-tight">
         Present the slip at canteen counter
       </div>
-      <div className="w-full text-center text-[9px] font-sans font-bold text-black mt-0.5 tracking-wide">
+      <div className="w-full text-center text-[8.5px] font-sans font-bold text-black mt-0.5 mb-0 pb-0 leading-none tracking-wide">
         Powered by TEXPLUS
       </div>
     </div>
