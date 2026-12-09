@@ -65,7 +65,8 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
   const [autoResetSeconds, setAutoResetSeconds] = useState<number>(10);
   const [snacksQty, setSnacksQty] = useState<number>(1);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState<boolean>(false);
-  const [verifiedTimeoutSeconds, setVerifiedTimeoutSeconds] = useState<number>(30);
+  const [verifiedTimeoutSeconds, setVerifiedTimeoutSeconds] = useState<number>(12);
+  const [shouldAutoStartCamera, setShouldAutoStartCamera] = useState<boolean>(false);
 
   // Daily 10-token limit per person per food type (Tiffin and Tea/Snacks)
   const isQtyAvailable = (
@@ -305,23 +306,24 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
     setLastPrintedOrders([]);
     setSnacksQty(1);
     setAutoResetSeconds(10);
-    setVerifiedTimeoutSeconds(30);
-  }, []);
+    setVerifiedTimeoutSeconds(12);
+    setShouldAutoStartCamera(authMode === 'face');
+  }, [authMode]);
 
-  // Auto-close food type selection in 30 seconds after verified user, returning to scanning page
+  // Auto-close food type selection in 12 seconds after verified user, returning to scanning page
   useEffect(() => {
     if (kioskStep !== 'VERIFIED' || lastPrintedOrder) {
-      setVerifiedTimeoutSeconds(30);
+      setVerifiedTimeoutSeconds(12);
       return;
     }
 
-    setVerifiedTimeoutSeconds(30);
+    setVerifiedTimeoutSeconds(12);
     const interval = setInterval(() => {
       setVerifiedTimeoutSeconds((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
           handleResetToScan();
-          return 30;
+          return 12;
         }
         return prev - 1;
       });
@@ -745,6 +747,7 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
                 knownEmployees={employees}
                 isScanning={isDispensing}
                 isVerified={isScanVerified}
+                autoStartCamera={shouldAutoStartCamera}
                 onUserIdentified={handleFaceIdentified}
                 onFaceNotRegistered={handleHUDError}
               />

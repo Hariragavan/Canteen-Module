@@ -322,25 +322,8 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
     };
   }, [hwStatus.connected, hwStatus.sdkInitialized, scanState, runLiveScan]);
 
-  const statusBadge =
-    scanState === 'SCANNING'
-      ? { label: 'Fingerprint Scanning', cls: 'bg-blue-50 text-blue-800 border-blue-300', dot: 'bg-blue-600 animate-pulse' }
-      : scanState === 'INITIALIZING'
-      ? { label: 'Initializing', cls: 'bg-amber-50 text-amber-800 border-amber-300', dot: 'bg-amber-500 animate-pulse' }
-      : hwStatus.connected && hwStatus.sdkInitialized
-      ? { label: 'Sensor Connected', cls: 'bg-emerald-50 text-emerald-800 border-emerald-300', dot: 'bg-emerald-500 animate-pulse' }
-      : { label: 'Sensor Disconnected', cls: 'bg-rose-50 text-rose-800 border-rose-300', dot: 'bg-rose-500' };
-
   return (
     <div className="w-full flex flex-col items-center justify-center p-3 sm:p-5 select-none space-y-3">
-      {/* Top Status Badge */}
-      <div className="w-full flex items-center justify-center">
-        <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${statusBadge.cls}`}>
-          <span className={`w-2 h-2 rounded-full ${statusBadge.dot}`} />
-          <span>{statusBadge.label}</span>
-        </span>
-      </div>
-
       {/* Central Fingerprint Dock */}
       <div
         onClick={() => runLiveScan(false)}
@@ -417,14 +400,33 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
           <p className="text-xs font-mono text-rose-600">{detailError}</p>
         )}
 
-        <button
-          type="button"
-          onClick={handleConnectScanner}
-          className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
-        >
-          <PlugZap className="w-3.5 h-3.5" />
-          <span>Connect Sensor</span>
-        </button>
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          {hwStatus.connected && hwStatus.sdkInitialized ? (
+            <>
+              <span className="px-3.5 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-bold flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                <span>Sensor Connected</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleConnectScanner}
+                className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <PlugZap className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Reconnect</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={handleConnectScanner}
+              className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+            >
+              <PlugZap className="w-3.5 h-3.5" />
+              <span>Connect Sensor</span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

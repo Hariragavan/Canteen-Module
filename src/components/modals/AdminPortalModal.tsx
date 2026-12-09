@@ -780,6 +780,9 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
   const [isScanningFp1, setIsScanningFp1] = useState<boolean>(false);
   const [isScanningFp2, setIsScanningFp2] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isLoadingRoster, setIsLoadingRoster] = useState<boolean>(false);
+  const [regBiometricMode, setRegBiometricMode] = useState<'face' | 'fingerprint'>('face');
+  const [regFpStep, setRegFpStep] = useState<'primary' | 'secondary'>('primary');
 
   // Top-Right Notification Toast State
   const [notification, setNotification] = useState<{
@@ -916,7 +919,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         return;
       }
 
-      const res = await apiClient.captureFingerprintSample(10000, 55);
+      const res = await apiClient.captureFingerprintSample(5000, 55);
       setHwPhase('connected');
 
       if (res.success && res.captureId) {
@@ -958,12 +961,14 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         };
 
         const updatedSamples = [...currentSamples, newSample];
-        const bestSample = [...updatedSamples].sort((a, b) => b.quality - a.quality)[0];
+        const sortedBest = [...updatedSamples].sort((a, b) => b.quality - a.quality);
+        const bestSample = sortedBest[0];
+        const bestTwoSamples = sortedBest.slice(0, 2);
 
-        // On 3/3 samples: execute SDK DBMerge + backend 1:N duplicate identification
+        // On 3/3 samples: take top 2 best touches, execute SDK DBMerge + backend 1:N duplicate identification
         if (updatedSamples.length >= 3) {
           const enrollRes = await apiClient.enrollFingerprintSamples({
-            captureIds: updatedSamples.map((s) => s.captureId || s.isoTemplate).filter(Boolean),
+            captureIds: bestTwoSamples.map((s) => s.captureId || s.isoTemplate).filter(Boolean),
             employeeId: excludeEmpId,
             otherCaptureId: otherFinger.enrolledCaptureId || (otherFinger.isoTemplate.startsWith('cap_') ? otherFinger.isoTemplate : undefined),
           });
@@ -1073,12 +1078,15 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const loadEmployees = async () => {
+    setIsLoadingRoster(true);
     try {
       await canteenService.syncFromDatabase();
     } catch (e) {
       console.warn('Sync error in loadEmployees:', e);
+    } finally {
+      setEmployees(canteenService.getEmployees());
+      setIsLoadingRoster(false);
     }
-    setEmployees(canteenService.getEmployees());
   };
 
   useEffect(() => {
@@ -2533,92 +2541,146 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                       </select>
                     </div>
                   </div>
-
-                  {/* Meal Eligibility Selection */}
-                  <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
-                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={formData.mealEligible}
-                        onChange={(e) => setFormData({ ...formData, mealEligible: e.target.checked })}
-                        className="w-4 h-4 rounded accent-emerald-600"
-                      />
-                      <span>Meal Eligible (Approve Subsidized Canteen Meals)</span>
-                    </label>
-                    <span className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full border ${
-                      formData.mealEligible
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : 'bg-amber-50 text-amber-700 border-amber-200'
-                    }`}>
-                      {formData.mealEligible ? 'Eligible for Meals' : 'Meal Restricted'}
-                    </span>
-                  </div>
                 </div>
 
-                {/* 2. Dual-Mode Biometric Enrollment (Face ID and/or Fingerprint) */}
-                <div className="space-y-2">
+                {/* Loading indicator while fetching worker roster */}
+                {isLoadingRoster && (
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 flex items-center justify-center gap-2.5 text-xs font-bold text-emerald-800 animate-in fade-in">
+                    <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                    <span>Fetching worker data from database...</span>
+                  </div>
+                )}
+
+                {/* 2. Step-by-Step Biometric Enrollment: First choose Face or Fingerprint */}
+                <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                     <div className="flex items-center space-x-2 text-xs font-bold text-slate-700">
                       <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                      <span>Biometric Enrollment — Face ID and/or Touch ID (Either Mode Required)</span>
+                      <span>Select Biometric Mode</span>
                     </div>
                     <span className="text-[11px] font-medium text-slate-500 font-mono">
-                      {formData.face_descriptor?.length === 128 ? 'Face Enrolled' : 'No Face'} •{' '}
-                      {(finger1.samples?.length || 0) + (finger2.samples?.length || 0)}/6 Taps
+                      {regBiometricMode === 'face'
+                        ? formData.face_descriptor?.length === 128
+                          ? 'Face Enrolled'
+                          : 'Face Selected'
+                        : `Fingerprint • ${regFpStep === 'primary' ? 'Step 1: Primary (3 touches)' : 'Step 2: Secondary (3 touches)'}`}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                    {/* Face ID Card */}
-                    <FaceEnrollmentCard
-                      photo={formData.photo}
-                      descriptor={formData.face_descriptor}
-                      onCaptured={(photoUrl, descriptor) =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          photo: photoUrl,
-                          face_descriptor: descriptor,
-                        }))
-                      }
-                      onReset={() =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          photo: '',
-                          face_descriptor: null,
-                        }))
-                      }
-                      existingEmployees={employees}
-                      currentEmpId={formData.id}
-                      onNotify={showNotification}
-                      onError={setErrorMessage}
-                    />
+                  {/* Two Option Selector: 1. Face | 2. Fingerprint */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setRegBiometricMode('face')}
+                      className={`p-3 rounded-2xl border-2 flex items-center gap-3 text-left transition-all cursor-pointer ${
+                        regBiometricMode === 'face'
+                          ? 'border-purple-500 bg-purple-50/70 shadow-xs'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${regBiometricMode === 'face' ? 'bg-purple-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                        <Camera className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-black text-slate-900">1. Face Recognition</div>
+                        <div className="text-[10px] text-slate-500">Camera / Photo 128D</div>
+                      </div>
+                    </button>
 
-                    {/* Primary Touch Card */}
-                    <MultiSampleFingerCard
-                      cardTitle="Primary Touch"
-                      finger={finger1}
-                      onNameChange={(name) => setFinger1({ ...finger1, fingerName: name })}
-                      onScan={handleScanFinger1}
-                      onReset={handleResetFinger1}
-                      isScanning={isScanningFp1}
-                      isDeviceConnected={hwStatus.connected}
-                      themeColor="emerald"
-                      fingerOptions={FINGER_OPTIONS}
-                    />
-
-                    {/* Backup Touch Card */}
-                    <MultiSampleFingerCard
-                      cardTitle="Backup Touch"
-                      finger={finger2}
-                      onNameChange={(name) => setFinger2({ ...finger2, fingerName: name })}
-                      onScan={handleScanFinger2}
-                      onReset={handleResetFinger2}
-                      isScanning={isScanningFp2}
-                      isDeviceConnected={hwStatus.connected}
-                      themeColor="blue"
-                      fingerOptions={FINGER_OPTIONS}
-                    />
+                    <button
+                      type="button"
+                      onClick={() => setRegBiometricMode('fingerprint')}
+                      className={`p-3 rounded-2xl border-2 flex items-center gap-3 text-left transition-all cursor-pointer ${
+                        regBiometricMode === 'fingerprint'
+                          ? 'border-emerald-500 bg-emerald-50/70 shadow-xs'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${regBiometricMode === 'fingerprint' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                        <FingerprintIcon className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-black text-slate-900">2. Fingerprint Touch ID</div>
+                        <div className="text-[10px] text-slate-500">Primary + Secondary (Top 2/3)</div>
+                      </div>
+                    </button>
                   </div>
+
+                  {regBiometricMode === 'face' ? (
+                    <div className="max-w-md mx-auto">
+                      <FaceEnrollmentCard
+                        photo={formData.photo}
+                        descriptor={formData.face_descriptor}
+                        onCaptured={(photoUrl, descriptor) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            photo: photoUrl,
+                            face_descriptor: descriptor,
+                          }))
+                        }
+                        onReset={() =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            photo: '',
+                            face_descriptor: null,
+                          }))
+                        }
+                        existingEmployees={employees}
+                        currentEmpId={formData.id}
+                        onNotify={showNotification}
+                        onError={setErrorMessage}
+                      />
+                    </div>
+                  ) : regFpStep === 'primary' ? (
+                    <div className="max-w-md mx-auto space-y-3">
+                      <MultiSampleFingerCard
+                        cardTitle="Primary Touch (3 Touches -> Top 2 Best)"
+                        finger={finger1}
+                        onNameChange={(name) => setFinger1({ ...finger1, fingerName: name })}
+                        onScan={handleScanFinger1}
+                        onReset={handleResetFinger1}
+                        isScanning={isScanningFp1}
+                        isDeviceConnected={hwStatus.connected}
+                        themeColor="emerald"
+                        fingerOptions={FINGER_OPTIONS}
+                      />
+                      {(finger1.samples?.length || 0) >= 3 && (
+                        <button
+                          type="button"
+                          onClick={() => setRegFpStep('secondary')}
+                          className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black shadow-md shadow-blue-600/25 flex items-center justify-center gap-2 transition-all cursor-pointer"
+                        >
+                          <span>Next: Secondary Touch (Backup Finger) →</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="max-w-md mx-auto space-y-3">
+                      <div className="flex items-center justify-between">
+                        <button
+                          type="button"
+                          onClick={() => setRegFpStep('primary')}
+                          className="text-xs font-bold text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-lg bg-white border border-slate-200 cursor-pointer"
+                        >
+                          ← Back to Primary Touch
+                        </button>
+                        <span className="text-[11px] font-mono font-bold text-emerald-700">
+                          ✓ Primary Enrolled (Top 2/3)
+                        </span>
+                      </div>
+                      <MultiSampleFingerCard
+                        cardTitle="Secondary Touch (3 Touches -> Top 2 Best)"
+                        finger={finger2}
+                        onNameChange={(name) => setFinger2({ ...finger2, fingerName: name })}
+                        onScan={handleScanFinger2}
+                        onReset={handleResetFinger2}
+                        isScanning={isScanningFp2}
+                        isDeviceConnected={hwStatus.connected}
+                        themeColor="blue"
+                        fingerOptions={FINGER_OPTIONS}
+                      />
+                    </div>
+                  )}
                 </div>
 
               </div>
@@ -2844,26 +2906,6 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                         ))}
                       </select>
                     </div>
-                  </div>
-
-                  {/* Meal Eligibility Selection */}
-                  <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
-                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={editingEmployee.mealEligible !== false}
-                        onChange={(e) => setEditingEmployee({ ...editingEmployee, mealEligible: e.target.checked })}
-                        className="w-4 h-4 rounded accent-indigo-600"
-                      />
-                      <span>Meal Eligible (Approve Subsidized Canteen Meals)</span>
-                    </label>
-                    <span className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full border ${
-                      editingEmployee.mealEligible !== false
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : 'bg-amber-50 text-amber-700 border-amber-200'
-                    }`}>
-                      {editingEmployee.mealEligible !== false ? 'Eligible for Meals' : 'Meal Restricted'}
-                    </span>
                   </div>
                 </div>
 

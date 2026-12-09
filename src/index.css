@@ -96,7 +96,7 @@
     width: 72mm !important;
     min-width: 72mm !important;
     max-width: 72mm !important;
-    height: auto !important;
+    height: fit-content !important;
     min-height: 0 !important;
     background: #ffffff !important;
     color: #000000 !important;

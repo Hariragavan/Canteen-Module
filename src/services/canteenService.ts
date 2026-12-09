@@ -183,8 +183,14 @@ class CanteenService {
   private init() {
     if (this.isLoaded) return;
     try {
-      const storedOrders = localStorage.getItem(STORAGE_ORDERS_KEY);
-      const storedSeq = localStorage.getItem(STORAGE_TOKEN_KEY);
+      // Do not persist orders, counter tokens, transport, or feedback in localStorage/sessionStorage
+      try {
+        localStorage.removeItem(STORAGE_ORDERS_KEY);
+        localStorage.removeItem(STORAGE_TOKEN_KEY);
+        localStorage.removeItem(STORAGE_FOOD_TRANSPORT_KEY);
+        localStorage.removeItem(STORAGE_FEEDBACK_KEY);
+      } catch {}
+
       const storedEmployees = localStorage.getItem(STORAGE_EMPLOYEES_KEY);
       const rawSlots = localStorage.getItem(STORAGE_MEAL_SLOTS_KEY);
 
@@ -199,11 +205,10 @@ class CanteenService {
         }
       }
 
-      if (storedOrders) {
-        this.orders = JSON.parse(storedOrders);
-      } else {
-        this.seedDefaultOrders();
-      }
+      this.orders = [];
+      this.tokenSeq = 101;
+      this.foodTransports = [];
+      this.feedbacks = [];
 
       if (storedEmployees) {
         this.employees = JSON.parse(storedEmployees)
@@ -217,34 +222,12 @@ class CanteenService {
         this.employees = [...INITIAL_EMPLOYEES];
       }
 
-      if (storedSeq) {
-        this.tokenSeq = parseInt(storedSeq, 10) || 101;
-      }
-
       const storedUnits = localStorage.getItem(STORAGE_TRANSPORT_UNITS_KEY);
       if (storedUnits) {
         try {
           this.transportUnits = JSON.parse(storedUnits);
         } catch {
           this.transportUnits = [...DEFAULT_TRANSPORT_UNITS];
-        }
-      }
-
-      const storedTransports = localStorage.getItem(STORAGE_FOOD_TRANSPORT_KEY);
-      if (storedTransports) {
-        try {
-          this.foodTransports = JSON.parse(storedTransports);
-        } catch {
-          this.foodTransports = [];
-        }
-      }
-
-      const storedFeedbacks = localStorage.getItem(STORAGE_FEEDBACK_KEY);
-      if (storedFeedbacks) {
-        try {
-          this.feedbacks = JSON.parse(storedFeedbacks);
-        } catch {
-          this.feedbacks = [];
         }
       }
 
@@ -280,12 +263,7 @@ class CanteenService {
   }
 
   private saveLocal() {
-    try {
-      localStorage.setItem(STORAGE_ORDERS_KEY, JSON.stringify(this.orders));
-      localStorage.setItem(STORAGE_TOKEN_KEY, String(this.tokenSeq));
-    } catch (e) {
-      console.warn('Failed saving orders to localStorage:', e);
-    }
+    // Orders & tokenSeq are strictly live-synced from Atlas DB (no local/session storage)
   }
 
   private saveTransportUnitsLocal() {
@@ -297,19 +275,11 @@ class CanteenService {
   }
 
   private saveFoodTransportsLocal() {
-    try {
-      localStorage.setItem(STORAGE_FOOD_TRANSPORT_KEY, JSON.stringify(this.foodTransports));
-    } catch (e) {
-      console.warn('Failed saving food transports to localStorage:', e);
-    }
+    // Food transport records are strictly live-synced from Atlas DB (no local/session storage)
   }
 
   private saveFeedbacksLocal() {
-    try {
-      localStorage.setItem(STORAGE_FEEDBACK_KEY, JSON.stringify(this.feedbacks));
-    } catch (e) {
-      console.warn('Failed saving feedbacks to localStorage:', e);
-    }
+    // Feedback records are strictly live-synced from Atlas DB (no local/session storage)
   }
 
   private seedDefaultOrders() {
@@ -339,21 +309,15 @@ class CanteenService {
         this.saveEmployeesLocal();
       }
 
-      // 2. Fetch remote orders
+      // 2. Fetch remote orders (authoritative replace so deleted/reset tokens clear across all devices)
       const remoteOrders = await apiClient.getOrders();
-      if (Array.isArray(remoteOrders) && remoteOrders.length > 0) {
-        const orderMap = new Map<string, Order>();
-        this.orders.forEach((o) => orderMap.set((o.orderUuid || o.id).toLowerCase(), o));
-        remoteOrders.forEach((o) => orderMap.set((o.orderUuid || o.id).toLowerCase(), o));
-        this.orders = Array.from(orderMap.values()).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      if (Array.isArray(remoteOrders)) {
+        this.orders = [...remoteOrders].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
 
         const today = new Date().toISOString().slice(0, 10);
         const todayTokens = this.orders.filter((o) => o.dateStr === today).map((o) => o.token);
         const maxTodayToken = todayTokens.length > 0 ? Math.max(...todayTokens) : 100;
-        if (maxTodayToken >= 100) {
-          this.tokenSeq = maxTodayToken + 1;
-        }
-        this.saveLocal();
+        this.tokenSeq = maxTodayToken >= 100 ? maxTodayToken + 1 : 101;
       }
 
       // 3. Fetch remote meal slots
@@ -369,18 +333,16 @@ class CanteenService {
         this.saveTransportUnitsLocal();
       }
 
-      // 5. Fetch food transports
+      // 5. Fetch food transports (authoritative replace)
       const remoteTrans = await apiClient.getFoodTransports();
-      if (Array.isArray(remoteTrans) && remoteTrans.length > 0) {
+      if (Array.isArray(remoteTrans)) {
         this.foodTransports = remoteTrans;
-        this.saveFoodTransportsLocal();
       }
 
-      // 6. Fetch feedbacks
+      // 6. Fetch feedbacks (authoritative replace)
       const remoteFbs = await apiClient.getFeedbacks();
-      if (Array.isArray(remoteFbs) && remoteFbs.length > 0) {
+      if (Array.isArray(remoteFbs)) {
         this.feedbacks = remoteFbs;
-        this.saveFeedbacksLocal();
       }
 
       // 7. Fetch sanitized fingerprint enrollment status (no templates returned) & attach to employees
