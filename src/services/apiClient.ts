@@ -136,9 +136,10 @@ class ApiClient {
 
   private startPolling(): void {
     if (typeof window !== 'undefined' && !this.pollInterval) {
+      // Auto-refresh every 5 minutes (300,000 ms) instead of continuous polling
       this.pollInterval = window.setInterval(() => {
         this.notifySubscribers();
-      }, 15000);
+      }, 5 * 60 * 1000);
     }
   }
 

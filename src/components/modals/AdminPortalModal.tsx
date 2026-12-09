@@ -100,12 +100,10 @@ interface MultiSampleFingerCardProps {
 const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
   cardTitle,
   finger,
-  onNameChange,
   onScan,
   onReset,
   isScanning,
   themeColor = 'emerald',
-  fingerOptions,
   isDeviceConnected = true,
 }) => {
   const isEmerald = themeColor === 'emerald';
@@ -186,20 +184,6 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
 
       {/* Main Card Body */}
       <div className="p-3.5 space-y-3">
-        <div>
-          <select
-            value={finger.fingerName}
-            onChange={(e) => onNameChange(e.target.value)}
-            className="w-full px-2.5 py-1.5 bg-slate-50 hover:bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-colors"
-          >
-            {fingerOptions.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </select>
-        </div>
-
         {/* Optical Hardware Capture Preview Pod (No Fake Animations — Only Real SDK BMP Preview) */}
         <div
           className={`relative h-44 rounded-2xl border flex items-center justify-center overflow-hidden shadow-inner ${
@@ -782,7 +766,6 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isLoadingRoster, setIsLoadingRoster] = useState<boolean>(false);
   const [regBiometricMode, setRegBiometricMode] = useState<'face' | 'fingerprint'>('face');
-  const [regFpStep, setRegFpStep] = useState<'primary' | 'secondary'>('primary');
 
   // Top-Right Notification Toast State
   const [notification, setNotification] = useState<{
@@ -1921,11 +1904,12 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center space-x-2">
-            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse mr-1.5" />
-              Central System Active
-            </span>
+          <div className="flex items-center space-x-2 shrink-0">
+            <img
+              src={`${import.meta.env.BASE_URL}suvayum-logo.png?v=2`}
+              alt="Suvayum"
+              className="h-14 sm:h-16 w-auto object-contain"
+            />
           </div>
         </div>
 
@@ -2014,7 +1998,12 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
 
               {/* User Cards Grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {filteredEmployees.length === 0 ? (
+                {isLoadingRoster && filteredEmployees.length === 0 ? (
+                  <div className="col-span-2 text-center py-12 px-4 bg-slate-50 rounded-2xl border border-slate-200 flex flex-col items-center justify-center gap-3">
+                    <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
+                    <div className="text-xs font-bold text-slate-700">Loading registered workers from database...</div>
+                  </div>
+                ) : filteredEmployees.length === 0 ? (
                   <div className="col-span-2 text-center py-12 px-4 bg-slate-50 rounded-2xl border-2 border-dashed border-slate-200 flex flex-col items-center justify-center gap-2.5">
                     <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
                       <UserPlus className="w-6 h-6" />
@@ -2563,7 +2552,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                         ? formData.face_descriptor?.length === 128
                           ? 'Face Enrolled'
                           : 'Face Selected'
-                        : `Fingerprint • ${regFpStep === 'primary' ? 'Step 1: Primary (3 touches)' : 'Step 2: Secondary (3 touches)'}`}
+                        : 'Primary & Secondary Touch'}
                     </span>
                   </div>
 
@@ -2631,10 +2620,10 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                         onError={setErrorMessage}
                       />
                     </div>
-                  ) : regFpStep === 'primary' ? (
-                    <div className="max-w-md mx-auto space-y-3">
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <MultiSampleFingerCard
-                        cardTitle="Primary Touch (3 Touches -> Top 2 Best)"
+                        cardTitle="Primary Touch"
                         finger={finger1}
                         onNameChange={(name) => setFinger1({ ...finger1, fingerName: name })}
                         onScan={handleScanFinger1}
@@ -2644,32 +2633,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                         themeColor="emerald"
                         fingerOptions={FINGER_OPTIONS}
                       />
-                      {(finger1.samples?.length || 0) >= 3 && (
-                        <button
-                          type="button"
-                          onClick={() => setRegFpStep('secondary')}
-                          className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black shadow-md shadow-blue-600/25 flex items-center justify-center gap-2 transition-all cursor-pointer"
-                        >
-                          <span>Next: Secondary Touch (Backup Finger) →</span>
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="max-w-md mx-auto space-y-3">
-                      <div className="flex items-center justify-between">
-                        <button
-                          type="button"
-                          onClick={() => setRegFpStep('primary')}
-                          className="text-xs font-bold text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-lg bg-white border border-slate-200 cursor-pointer"
-                        >
-                          ← Back to Primary Touch
-                        </button>
-                        <span className="text-[11px] font-mono font-bold text-emerald-700">
-                          ✓ Primary Enrolled (Top 2/3)
-                        </span>
-                      </div>
                       <MultiSampleFingerCard
-                        cardTitle="Secondary Touch (3 Touches -> Top 2 Best)"
+                        cardTitle="Secondary Touch"
                         finger={finger2}
                         onNameChange={(name) => setFinger2({ ...finger2, fingerName: name })}
                         onScan={handleScanFinger2}

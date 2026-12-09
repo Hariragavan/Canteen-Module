@@ -692,11 +692,13 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
                 </span>
               </span>
 
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-mono text-slate-500 hidden sm:inline">
-                  {currentTimeStr} • Live Roster Matching
+              <div className="flex-1 flex justify-center">
+                <span className="text-xs font-mono font-extrabold text-slate-900">
+                  {currentTimeStr}
                 </span>
+              </div>
 
+              <div className="flex items-center gap-2">
                 {/* Compact Dual-Mode Icon Switch Button (Fingerprint <-> Camera) */}
                 <div
                   className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200 shadow-2xs"

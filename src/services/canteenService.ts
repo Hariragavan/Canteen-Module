@@ -238,14 +238,8 @@ class CanteenService {
         this.syncFromDatabase().catch(() => {});
       });
 
-      // Sync immediately with backend
+      // Sync immediately once on startup (auto-refresh handled by 5-minute interval)
       this.syncFromDatabase().catch(() => {});
-
-      if (typeof window !== 'undefined') {
-        window.addEventListener('focus', () => {
-          this.syncFromDatabase().catch(() => {});
-        });
-      }
     } catch (e) {
       console.warn('Failed loading local canteen data:', e);
       this.orders = [];
