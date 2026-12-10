@@ -551,6 +551,10 @@ class CanteenService {
     if (meal.toLowerCase() !== 'lunch') {
       return undefined;
     }
+    const lunchCount = this.getEmployeeMealTokensCountToday(userId, meal);
+    if (lunchCount < 5) {
+      return undefined;
+    }
     const today = new Date().toISOString().slice(0, 10);
     return this.orders.find(
       (o) =>
@@ -568,21 +572,15 @@ class CanteenService {
     qty: number = 1,
     rate?: number
   ): Promise<Order[]> {
-    const existing = this.checkDuplicateBooking(employee.id, meal);
-    if (existing) {
-      throw new Error(`Duplicate Lock: ${meal} already issued for ${employee.name} at ${existing.issuedAt}`);
-    }
-
     const count = Math.max(1, Math.min(10, qty || 1));
+    const maxPerDay = meal.toLowerCase() === 'lunch' ? 5 : 10;
+    const alreadyTaken = this.getEmployeeMealTokensCountToday(employee.id, meal);
 
-    if (meal.toLowerCase() !== 'lunch') {
-      const alreadyTaken = this.getEmployeeMealTokensCountToday(employee.id, meal);
-      if (alreadyTaken + count > 10) {
-        const remaining = Math.max(0, 10 - alreadyTaken);
-        throw new Error(
-          `Daily Limit Exceeded: Maximum 10 tokens per day for ${meal}. You have already taken ${alreadyTaken}, only ${remaining} remaining today.`
-        );
-      }
+    if (alreadyTaken + count > maxPerDay) {
+      const remaining = Math.max(0, maxPerDay - alreadyTaken);
+      throw new Error(
+        `Daily Limit Exceeded: Maximum ${maxPerDay} tokens per day for ${meal}. You have already taken ${alreadyTaken}, only ${remaining} remaining today.`
+      );
     }
     const configuredSlot = this.getMealSlots().find((s) => s.name === meal);
     const resolvedRate =

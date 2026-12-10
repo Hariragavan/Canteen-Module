@@ -1310,14 +1310,15 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
     }).lean();
 
     if (mealLower === 'lunch') {
-      const existingLunch = todaysOrders.find((o) => String(o.meal).toLowerCase() === 'lunch');
-      if (existingLunch) {
+      const lunchTaken = todaysOrders
+        .filter((o) => String(o.meal).toLowerCase() === 'lunch')
+        .reduce((sum, o) => sum + (o.qty ?? 1), 0);
+      if (lunchTaken + Number(qty || 1) > 5) {
         return res.json({
           verified: false,
           status: 'ALREADY_COLLECTED',
-          message: 'Meal Already Collected',
+          message: 'Daily Lunch Limit Reached (Max 5 per day)',
           employee: { id: emp.id, name: emp.name, dept: emp.dept, role: emp.role },
-          existingOrder: existingLunch,
         });
       }
     } else {
