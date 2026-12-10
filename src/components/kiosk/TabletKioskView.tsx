@@ -68,19 +68,14 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
   const [verifiedTimeoutSeconds, setVerifiedTimeoutSeconds] = useState<number>(12);
   const [shouldAutoStartCamera, setShouldAutoStartCamera] = useState<boolean>(false);
 
-  // Daily 10-token limit per person per food type (Tiffin and Tea/Snacks)
-  const isQtyAvailable = (
-    selectedMealSlot === 'Tiffin' ||
-    selectedMealSlot === 'Tea/Snacks' ||
-    selectedMealSlot.toLowerCase().includes('tea') ||
-    selectedMealSlot.toLowerCase().includes('snack')
-  );
+  // Daily token limit per person per food type (Lunch: 5/day, Tiffin & Tea/Snacks: 10/day)
+  const isQtyAvailable = true;
 
   const alreadyTakenToday = (currentEmployee && isQtyAvailable)
     ? canteenService.getEmployeeMealTokensCountToday(currentEmployee.id, selectedMealSlot)
     : 0;
 
-  const maxAllowedToday = 10;
+  const maxAllowedToday = selectedMealSlot.toLowerCase() === 'lunch' ? 5 : 10;
   const remainingToday = isQtyAvailable ? Math.max(0, maxAllowedToday - alreadyTakenToday) : 1;
   const isDailyLimitReached = isQtyAvailable && remainingToday === 0;
 
@@ -411,8 +406,8 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
         ? [{ name: chosenSlot.name, description: chosenSlot.description }]
         : [];
 
-      const isQtyAvailable = selectedMealSlot === 'Tiffin' || selectedMealSlot === 'Tea/Snacks' || selectedMealSlot.toLowerCase().includes('tea') || selectedMealSlot.toLowerCase().includes('snack');
-      const chosenQty = isQtyAvailable ? Math.max(1, Math.min(10, snacksQty)) : 1;
+      const maxPerDay = selectedMealSlot.toLowerCase() === 'lunch' ? 5 : 10;
+      const chosenQty = Math.max(1, Math.min(maxPerDay, snacksQty));
       const chosenRate = chosenSlot?.rate ?? chosenSlot?.cost ?? 40;
 
       // Create batch of orders (e.g. qty = 3 creates 3 distinct tokens with different QRs)
@@ -1188,13 +1183,13 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
                               ? 'bg-rose-100 text-rose-800 border-rose-300'
                               : 'bg-amber-200 text-amber-900 border-amber-300'
                           }`}>
-                            {isDailyLimitReached ? 'Daily Limit Reached (10/10)' : `Remaining: ${remainingToday} of 10`}
+                            {isDailyLimitReached ? `Daily Limit Reached (${maxAllowedToday}/${maxAllowedToday})` : `Remaining: ${remainingToday} of ${maxAllowedToday}`}
                           </span>
                         </div>
                         <p className="text-[10px] text-amber-900 font-medium mt-0.5 truncate">
                           {alreadyTakenToday > 0
-                            ? `Taken today: ${alreadyTakenToday} tokens • Max 10 per day`
-                            : 'Maximum 10 tokens per day for this food type'}
+                            ? `Taken today: ${alreadyTakenToday} tokens • Max ${maxAllowedToday} per day`
+                            : `Maximum ${maxAllowedToday} tokens per day for this food type`}
                         </p>
                       </div>
                     </div>

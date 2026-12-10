@@ -119,22 +119,24 @@ export const FaceScannerHUD = forwardRef<FaceScannerHUDHandle, FaceScannerHUDPro
       }
     }, []);
 
-    // Auto-start camera when triggered by parent (after print or after 30s session timeout)
+    // Auto-start camera once when triggered by parent (after print or after 30s session timeout)
+    const prevAutoStartRef = useRef<boolean>(false);
     useEffect(() => {
-      if (autoStartCamera && !isCameraActive) {
+      if (autoStartCamera && !prevAutoStartRef.current && !isCameraActive) {
         initCamera();
       }
+      prevAutoStartRef.current = autoStartCamera;
     }, [autoStartCamera, isCameraActive, initCamera]);
 
-    // 10-second auto-turn-off timer: turns off camera after 10sec when no one is verified
+    // 5-second auto-turn-off timer: turns off camera after 5sec when no one is verified
     useEffect(() => {
       if (!isCameraActive || isVerified || locallyVerified) return;
 
       const timer = setInterval(() => {
         if (!isCameraActive || isVerified || locallyVerified) return;
         const elapsed = Date.now() - cameraOpenedAtRef.current;
-        if (elapsed >= 10000) {
-          stopCamera('Camera turned off (10s inactivity). Tap to turn on.');
+        if (elapsed >= 5000) {
+          stopCamera('Camera turned off (5s inactivity). Tap to turn on.');
         }
       }, 500);
 
