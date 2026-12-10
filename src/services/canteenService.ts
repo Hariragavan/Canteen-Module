@@ -215,6 +215,8 @@ class CanteenService {
           .filter((emp: any) => !this.isDeletedOrSystemId(emp.id))
           .map((emp: Employee) => ({
             ...emp,
+            dept: emp.dept === 'Employee' ? 'Worker' : (emp.dept || 'Worker'),
+            role: emp.role === 'Staff' || emp.dept?.toLowerCase().includes('staff') ? 'Staff' : 'Worker',
             face_descriptor: normalizeDescriptor(emp.face_descriptor || emp.embedding),
             embedding: normalizeDescriptor(emp.face_descriptor || emp.embedding),
           }));

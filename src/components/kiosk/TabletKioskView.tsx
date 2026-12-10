@@ -869,7 +869,7 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
                         : 'bg-emerald-100 text-emerald-800 border-emerald-200'
                     }`}
                   >
-                    {currentEmployee.role || 'Employee'}
+                    {currentEmployee.role === 'Staff' ? 'Staff' : 'Worker'}
                   </span>
                 </div>
               </div>

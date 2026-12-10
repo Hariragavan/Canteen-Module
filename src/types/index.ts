@@ -1,6 +1,6 @@
 export type MealSlotName = 'Tiffin' | 'Lunch' | 'Tea/Snacks' | 'Breakfast' | 'Tea or Coffee' | 'Snacks' | 'Dinner';
 
-export type UserRole = 'Employee' | 'Staff';
+export type UserRole = 'Worker' | 'Staff';
 
 export type BiometricAdapterType =
   | 'auto'

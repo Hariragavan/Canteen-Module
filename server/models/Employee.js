@@ -25,8 +25,8 @@ const EmployeeSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['Employee', 'Staff'],
-      default: 'Employee',
+      enum: ['Worker', 'Staff', 'Employee'],
+      default: 'Worker',
     },
     face_descriptor: {
       type: [Number],

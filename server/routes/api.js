@@ -129,8 +129,8 @@ router.post('/employees', async (req, res) => {
     const employee = await Employee.create({
       id: cleanId,
       name: String(name).trim(),
-      dept: dept || 'Employee',
-      role: role || (dept?.toLowerCase().includes('staff') ? 'Staff' : 'Employee'),
+      dept: dept || 'Worker',
+      role: role || (dept?.toLowerCase().includes('staff') ? 'Staff' : 'Worker'),
       photo_url: photo_url || '',
       face_descriptor: face_descriptor || null,
       has_fingerprint: Boolean(has_fingerprint),
@@ -692,7 +692,7 @@ router.post('/fingerprints', async (req, res) => {
         $set: {
           employeeId: cleanId,
           employeeName: employeeName || '',
-          dept: dept || 'Employee',
+          dept: dept || 'Worker',
           finger1: norm1.stored,
           finger2: norm2.stored,
           encrypted_template: norm1.stored.template || norm2.stored.template || '',
@@ -1215,7 +1215,7 @@ router.post('/fingerprint/identify', async (req, res) => {
       isMatch: true,
       employeeId: idRes.matchedRecord.employeeId,
       employeeName: emp?.name || idRes.matchedRecord.employeeName || '',
-      department: emp?.dept || idRes.matchedRecord.dept || 'Employee',
+      department: emp?.dept || idRes.matchedRecord.dept || 'Worker',
       mealEligible: emp ? emp.meal_eligible !== false : true,
       matchedFinger: idRes.matchedFinger,
       score: idRes.score,

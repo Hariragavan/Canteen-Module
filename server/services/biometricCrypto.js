@@ -96,7 +96,7 @@ export function sanitizeFingerprintForClient(doc) {
     id: obj._id ? String(obj._id) : obj.id,
     employeeId: obj.employeeId,
     employeeName: obj.employeeName || '',
-    dept: obj.dept || 'Employee',
+    dept: obj.dept || 'Worker',
     sensorMake: obj.sensorMake || 'ZKTeco',
     deviceModel: obj.deviceModel || 'Live20M',
     sensorSerialNo: obj.sensorSerialNo || '',

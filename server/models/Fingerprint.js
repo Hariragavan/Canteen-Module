@@ -75,7 +75,7 @@ const FingerprintSchema = new mongoose.Schema(
     },
     dept: {
       type: String,
-      default: 'Employee',
+      default: 'Worker',
       trim: true,
     },
     finger1: {

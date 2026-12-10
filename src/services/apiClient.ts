@@ -172,8 +172,8 @@ class ApiClient {
       return data.map((d: any) => ({
         id: d.id,
         name: d.name,
-        dept: d.dept,
-        role: d.role || (d.dept?.toLowerCase().includes('staff') ? 'Staff' : 'Employee'),
+        dept: d.dept === 'Employee' ? 'Worker' : (d.dept || 'Worker'),
+        role: d.role === 'Staff' || d.dept?.toLowerCase().includes('staff') ? 'Staff' : 'Worker',
         photo: d.photo_url || '',
         confidence: d.confidence_score ?? 0.98,
         subsidyRate: d.subsidy_rate ?? 1.0,

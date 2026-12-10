@@ -174,7 +174,7 @@ test('biometricCrypto encrypts templates with AES-256-GCM, strips templates/bitm
     _id: 'fp_obj_1',
     employeeId: 'EMP-1001',
     employeeName: 'Ananya Roy',
-    dept: 'Employee',
+    dept: 'Worker',
     encrypted_template: encrypted,
     sensorMake: 'ZKTeco',
     deviceModel: 'Live20M',
