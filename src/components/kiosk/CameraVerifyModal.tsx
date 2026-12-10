@@ -235,7 +235,7 @@ export const CameraVerifyModal: React.FC<CameraVerifyModalProps> = ({
                         : 'bg-emerald-100 text-emerald-800 border-emerald-200'
                     }`}
                   >
-                    {employee.role || 'Employee'}
+                    {employee.role === 'Staff' ? 'Staff' : 'Worker'}
                   </span>
                 </div>
 

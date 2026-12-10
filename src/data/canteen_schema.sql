@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS canteen_departments (
 INSERT INTO canteen_departments (id, name, description)
 VALUES 
   ('STAFF', 'Staff', 'Canteen, Executive & Administrative Staff'),
-  ('EMPLOYEE', 'Employee', 'Company & Technical Employees'),
+  ('WORKER', 'Worker', 'Company & Technical Workers'),
   ('GENERAL', 'General / Unassigned', 'General staff and visitors'),
   ('ADMIN', 'Administration & HR', 'Management and Administrative Staff'),
   ('ENGG', 'Engineering & Tech', 'Engineering and Technical Teams'),
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS canteen_employees (
   name TEXT NOT NULL,
   dept TEXT NOT NULL REFERENCES canteen_departments(name) ON UPDATE CASCADE,
   photo_url TEXT,
-  role TEXT NOT NULL DEFAULT 'Employee',
+  role TEXT NOT NULL DEFAULT 'Worker',
   face_descriptor JSONB DEFAULT NULL,        -- 128D array from @vladmandic/face-api
   confidence_score NUMERIC DEFAULT 0.98,
   subsidy_rate NUMERIC DEFAULT 1.0,
