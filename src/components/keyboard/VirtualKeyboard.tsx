@@ -46,7 +46,7 @@ const SYMBOLS_ROW_3 = ['"', "'", '<', '>', ',', '.', '?', '/', '₹', '€'];
 
 export const VirtualKeyboard: React.FC = () => {
   const [isOpen, setIsOpen] = useState<boolean>(false);
-  const [mode, setMode] = useState<KeyboardMode>('tamil');
+  const [mode, setMode] = useState<KeyboardMode>('english');
   const [isShiftActive, setIsShiftActive] = useState<boolean>(false);
   const [buffer, setBuffer] = useState<string>('');
   const [isCopied, setIsCopied] = useState<boolean>(false);
@@ -80,7 +80,7 @@ export const VirtualKeyboard: React.FC = () => {
         if (input.type !== 'checkbox' && input.type !== 'radio' && input.type !== 'file' && !input.readOnly) {
           activeInputRef.current = input;
           setActiveTargetName(input.placeholder || input.name || input.id || 'Active Field');
-          const isKioskOrPortrait = window.innerHeight > window.innerWidth || window.innerWidth < 1024;
+          const isKioskOrPortrait = window.innerHeight > window.innerWidth || window.innerWidth < 768;
           if (isKioskOrPortrait) {
             setIsOpen(true);
           }
@@ -352,21 +352,6 @@ export const VirtualKeyboard: React.FC = () => {
                   type="button"
                   onClick={() => {
                     soundEngine.playSelectSound();
-                    setMode('tamil');
-                  }}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
-                    mode === 'tamil'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  தமிழ்
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playSelectSound();
                     setMode('english');
                   }}
                   className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
@@ -376,6 +361,21 @@ export const VirtualKeyboard: React.FC = () => {
                   }`}
                 >
                   English
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playSelectSound();
+                    setMode('tamil');
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all ${
+                    mode === 'tamil'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  தமிழ்
                 </button>
 
                 <button
@@ -801,7 +801,7 @@ const KeyButton: React.FC<KeyButtonProps> = ({
     ? className
     : `bg-white hover:bg-slate-50 active:bg-slate-200 text-slate-800 border border-slate-300/90 shadow-2xs ${className}`;
 
-  const isKioskOrPortrait = typeof window !== 'undefined' && (window.innerHeight > window.innerWidth || window.innerWidth < 1024);
+  const isKioskOrPortrait = typeof window !== 'undefined' && (window.innerHeight > window.innerWidth || window.innerWidth < 768);
 
   return (
     <button
@@ -813,7 +813,7 @@ const KeyButton: React.FC<KeyButtonProps> = ({
       onPointerCancel={stopRepeat}
       className={`relative ${
         isKioskOrPortrait
-          ? 'min-w-[36px] sm:min-w-[44px] h-11 px-2 text-base'
+          ? 'flex-1 min-w-[28px] max-w-[54px] h-11 px-1.5 text-base'
           : 'min-w-[24px] sm:min-w-[30px] md:min-w-[34px] h-7 sm:h-7.5 px-1 text-[11px] sm:text-xs'
       } rounded-lg flex flex-col items-center justify-center transition-all duration-100 active:scale-90 select-none font-medium ${baseClasses} ${
         highlight ? 'font-bold bg-slate-50 border-slate-400 text-slate-900' : ''
