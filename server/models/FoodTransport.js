@@ -31,6 +31,14 @@ const FoodTransportSchema = new mongoose.Schema(
       type: Array,
       default: [],
     },
+    returnedItems: {
+      type: Array,
+      default: [],
+    },
+    returnedQuantity: {
+      type: Number,
+      default: 0,
+    },
     dispatchDate: {
       type: String,
       required: true,

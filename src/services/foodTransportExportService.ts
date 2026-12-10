@@ -334,7 +334,7 @@ export async function exportTransportToPDF(
       </div>
       <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px;">
         <div style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase;">Persons Fed / Headcount</div>
-        <div style="font-size: 20px; font-weight: 900; color: #0f172a; margin-top: 4px;">${totalPersons} <span style="font-size: 11px; font-weight: 600; color: #64748b;">Employees</span></div>
+        <div style="font-size: 20px; font-weight: 900; color: #0f172a; margin-top: 4px;">${totalPersons} <span style="font-size: 11px; font-weight: 600; color: #64748b;">Workers</span></div>
       </div>
       <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px;">
         <div style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase;">Dispatched in Kg</div>
@@ -363,6 +363,22 @@ export async function exportTransportToPDF(
       <tbody>
         ${formatted
           .map((item, idx) => {
+            const rawRec = records[idx];
+            const hasReturned = Boolean(
+              (rawRec?.returnedItems && rawRec.returnedItems.length > 0) ||
+              (rawRec?.returnedQuantity && rawRec.returnedQuantity > 0)
+            );
+            const dispatchedMenuHtml =
+              rawRec?.items && rawRec.items.length > 0
+                ? rawRec.items.map((it) => `${it.name} (${it.quantity} ${it.unit})`).join(', ')
+                : `${item.menuItems} (${item.quantity} ${item.unit})`;
+            const returnedMenuHtml = hasReturned
+              ? `<div style="font-size: 10px; color: #dc2626; margin-top: 4px; font-weight: 700;">↩ Returned: ${
+                  rawRec?.returnedItems && rawRec.returnedItems.length > 0
+                    ? rawRec.returnedItems.map((it) => `${it.name} (${it.quantity} ${it.unit})`).join(', ')
+                    : `${rawRec?.returnedQuantity} ${rawRec?.primaryUnit || item.unit}`
+                }</div>`
+              : '';
             const rowBg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
             return `
               <tr style="background-color: ${rowBg};">
@@ -379,12 +395,8 @@ export async function exportTransportToPDF(
                   </span>
                 </td>
                 <td style="padding: 8px; border: 1px solid #e2e8f0; color: #1e293b; max-width: 320px; line-height: 1.4;">
-                  <div style="font-size: 11px;">${item.menuItems}</div>
-                  ${
-                    item.breakdown !== '-'
-                      ? `<div style="font-size: 9px; color: #047857; margin-top: 3px; font-weight: 600;">↳ ${item.breakdown}</div>`
-                      : ''
-                  }
+                  <div style="font-size: 11px;">${dispatchedMenuHtml}</div>
+                  ${returnedMenuHtml}
                 </td>
                 <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: right; font-weight: 800; font-family: monospace;">${item.personCount}</td>
                 <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: right; font-weight: 800; font-family: monospace;">
@@ -392,7 +404,11 @@ export async function exportTransportToPDF(
                 </td>
                 <td style="padding: 8px; border: 1px solid #e2e8f0; color: #334155;">${item.vehicle}</td>
                 <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: center;">
-                  <span style="color: #047857; font-weight: 700; font-size: 10px;">✓ ${item.status}</span>
+                  ${
+                    hasReturned
+                      ? `<span style="color: #dc2626; font-weight: 800; font-size: 10px;">↩ Returned</span>`
+                      : `<span style="color: #047857; font-weight: 700; font-size: 10px;">✓ ${item.status}</span>`
+                  }
                 </td>
               </tr>
             `;

@@ -215,7 +215,7 @@ class CanteenService {
           .filter((emp: any) => !this.isDeletedOrSystemId(emp.id))
           .map((emp: Employee) => ({
             ...emp,
-            dept: emp.dept === 'Employee' ? 'Worker' : (emp.dept || 'Worker'),
+            dept: emp.dept === 'Worker' ? 'Worker' : (emp.dept || 'Worker'),
             role: emp.role === 'Staff' || emp.dept?.toLowerCase().includes('staff') ? 'Staff' : 'Worker',
             face_descriptor: normalizeDescriptor(emp.face_descriptor || emp.embedding),
             embedding: normalizeDescriptor(emp.face_descriptor || emp.embedding),
@@ -254,7 +254,7 @@ class CanteenService {
       const sanitized = this.employees.map(({ fingerprints: _fp, ...rest }) => rest);
       localStorage.setItem(STORAGE_EMPLOYEES_KEY, JSON.stringify(sanitized));
     } catch (e) {
-      console.warn('Failed saving employees to localStorage:', e);
+      console.warn('Failed saving Workers to localStorage:', e);
     }
   }
 
@@ -434,7 +434,7 @@ class CanteenService {
     try {
       await apiClient.createEmployee(cleanEmp);
     } catch (err) {
-      console.warn('Backend employee creation warning:', err);
+      console.warn('Backend Worker creation warning:', err);
     }
 
     this.employees.unshift(cleanEmp);
@@ -454,7 +454,7 @@ class CanteenService {
     try {
       await apiClient.updateEmployee(id, updated);
     } catch (err) {
-      console.warn('Backend employee update warning:', err);
+      console.warn('Backend Worker update warning:', err);
     }
   }
 
@@ -471,7 +471,7 @@ class CanteenService {
     try {
       await apiClient.deleteEmployee(id);
     } catch (err) {
-      console.warn('Backend employee delete warning:', err);
+      console.warn('Backend Worker delete warning:', err);
     }
 
     try {

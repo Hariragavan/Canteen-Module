@@ -275,7 +275,7 @@ export const FeedbackReviewView: React.FC = () => {
             <span className="text-xs text-slate-400 ml-1.5 font-medium">Suggestions</span>
           </div>
           <span className="text-[11px] text-slate-400 mt-1">
-            Employees with notes
+            Workers with notes
           </span>
         </div>
 
@@ -429,7 +429,7 @@ export const FeedbackReviewView: React.FC = () => {
             </div>
             <h4 className="text-sm font-bold text-slate-700">No Feedback Records Found</h4>
             <p className="text-xs text-slate-400 mt-1 max-w-sm">
-              No feedback entries match your date range or filters. Feedback submitted by employees at the kiosk will appear here live.
+              No feedback entries match your date range or filters. Feedback submitted by workers at the kiosk will appear here live.
             </p>
           </div>
         ) : (

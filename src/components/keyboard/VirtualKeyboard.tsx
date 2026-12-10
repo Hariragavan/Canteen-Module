@@ -77,9 +77,13 @@ export const VirtualKeyboard: React.FC = () => {
 
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
         const input = target as HTMLInputElement | HTMLTextAreaElement;
-        if (input.type !== 'checkbox' && input.type !== 'radio' && input.type !== 'file') {
+        if (input.type !== 'checkbox' && input.type !== 'radio' && input.type !== 'file' && !input.readOnly) {
           activeInputRef.current = input;
           setActiveTargetName(input.placeholder || input.name || input.id || 'Active Field');
+          const isKioskOrPortrait = window.innerHeight > window.innerWidth || window.innerWidth < 1024;
+          if (isKioskOrPortrait) {
+            setIsOpen(true);
+          }
         }
       }
     };
@@ -459,9 +463,10 @@ export const VirtualKeyboard: React.FC = () => {
                     {/* Backspace Button in Green */}
                     <KeyButton
                       label="Del"
-                      icon={<Delete className="w-3.5 h-3.5 text-white" />}
-                      className="bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold border border-emerald-700 shadow-sm shadow-emerald-600/30 flex-1 max-w-[70px]"
+                      icon={<Delete className="w-4 h-4 text-white" />}
+                      className="bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold border border-emerald-700 shadow-sm shadow-emerald-600/30 flex-1 max-w-[85px]"
                       onClick={handleBackspace}
+                      repeatOnHold
                     />
                   </div>
 
@@ -572,9 +577,10 @@ export const VirtualKeyboard: React.FC = () => {
                     {/* Backspace Button in Green */}
                     <KeyButton
                       label="Del"
-                      icon={<Delete className="w-3.5 h-3.5 text-white" />}
-                      className="bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold border border-emerald-700 shadow-sm shadow-emerald-600/30 flex-1 max-w-[70px]"
+                      icon={<Delete className="w-4 h-4 text-white" />}
+                      className="bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold border border-emerald-700 shadow-sm shadow-emerald-600/30 flex-1 max-w-[85px]"
                       onClick={handleBackspace}
+                      repeatOnHold
                     />
                   </div>
 
@@ -683,9 +689,10 @@ export const VirtualKeyboard: React.FC = () => {
                     {/* Backspace Button in Green */}
                     <KeyButton
                       label="Del"
-                      icon={<Delete className="w-3.5 h-3.5 text-white" />}
-                      className="bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold border border-emerald-700 shadow-sm shadow-emerald-600/30 flex-1 max-w-[70px]"
+                      icon={<Delete className="w-4 h-4 text-white" />}
+                      className="bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold border border-emerald-700 shadow-sm shadow-emerald-600/30 flex-1 max-w-[85px]"
                       onClick={handleBackspace}
+                      repeatOnHold
                     />
                   </div>
 
@@ -751,6 +758,7 @@ interface KeyButtonProps {
   highlight?: boolean;
   className?: string;
   onClick: () => void;
+  repeatOnHold?: boolean;
 }
 
 const KeyButton: React.FC<KeyButtonProps> = ({
@@ -760,17 +768,54 @@ const KeyButton: React.FC<KeyButtonProps> = ({
   highlight = false,
   className = '',
   onClick,
+  repeatOnHold = false,
 }) => {
+  const holdTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdIntervalRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopRepeat = useCallback(() => {
+    if (holdTimeoutRef.current) {
+      clearTimeout(holdTimeoutRef.current);
+      holdTimeoutRef.current = null;
+    }
+    if (holdIntervalRef.current) {
+      clearInterval(holdIntervalRef.current);
+      holdIntervalRef.current = null;
+    }
+  }, []);
+
+  const startRepeat = useCallback(() => {
+    if (!repeatOnHold) return;
+    stopRepeat();
+    holdTimeoutRef.current = setTimeout(() => {
+      holdIntervalRef.current = setInterval(() => {
+        onClick();
+      }, 65);
+    }, 350);
+  }, [repeatOnHold, stopRepeat, onClick]);
+
+  useEffect(() => () => stopRepeat(), [stopRepeat]);
+
   const isCustomBg = className.includes('bg-');
   const baseClasses = isCustomBg
     ? className
     : `bg-white hover:bg-slate-50 active:bg-slate-200 text-slate-800 border border-slate-300/90 shadow-2xs ${className}`;
 
+  const isKioskOrPortrait = typeof window !== 'undefined' && (window.innerHeight > window.innerWidth || window.innerWidth < 1024);
+
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`relative min-w-[24px] sm:min-w-[30px] md:min-w-[34px] h-7 sm:h-7.5 px-1 rounded-lg flex flex-col items-center justify-center transition-all duration-100 active:scale-90 select-none text-[11px] sm:text-xs font-medium ${baseClasses} ${
+      onPointerDown={startRepeat}
+      onPointerUp={stopRepeat}
+      onPointerLeave={stopRepeat}
+      onPointerCancel={stopRepeat}
+      className={`relative ${
+        isKioskOrPortrait
+          ? 'min-w-[36px] sm:min-w-[44px] h-11 px-2 text-base'
+          : 'min-w-[24px] sm:min-w-[30px] md:min-w-[34px] h-7 sm:h-7.5 px-1 text-[11px] sm:text-xs'
+      } rounded-lg flex flex-col items-center justify-center transition-all duration-100 active:scale-90 select-none font-medium ${baseClasses} ${
         highlight ? 'font-bold bg-slate-50 border-slate-400 text-slate-900' : ''
       }`}
     >

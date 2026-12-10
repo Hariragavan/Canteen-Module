@@ -1121,7 +1121,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       return;
     }
     if (!cleanId) {
-      const msg = 'Please enter an Employee/Staff ID.';
+      const msg = 'Please enter an Worker/Staff ID.';
       setErrorMessage(msg);
       showNotification('warning', 'Missing Information', msg);
       return;
@@ -1319,9 +1319,9 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         await loadEmployees();
         if (onRosterUpdated) onRosterUpdated();
       } catch (err) {
-        console.error('Delete employee error:', err);
+        console.error('Delete Worker error:', err);
         setErrorMessage(
-          'Failed to delete employee: ' +
+          'Failed to delete Worker: ' +
           (err instanceof Error ? err.message : String(err))
         );
       }
@@ -1333,7 +1333,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     setEditingOriginalId(emp.id);
     setEditingEmployee({
       ...emp,
-      dept: emp.dept === 'Employee' ? 'Worker' : (emp.dept || 'Worker'),
+      dept: emp.dept === 'Worker' ? 'Worker' : (emp.dept || 'Worker'),
     });
     setEditErrorMessage(null);
 
@@ -1615,7 +1615,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       loadEmployees();
       if (onRosterUpdated) onRosterUpdated();
     } catch (err: unknown) {
-      console.error('Update employee error:', err);
+      console.error('Update Worker error:', err);
       soundEngine.playWarningBuzzer();
       const errM = err instanceof Error ? err.message : 'Update failed';
       setEditErrorMessage(errM);
@@ -1882,13 +1882,13 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
             </h1>
             <p className="text-xs text-slate-500 mt-0.5">
               {activeTab === 'registered'
-                ? 'Search, review, edit, or enroll registered cafeteria employees and staff.'
+                ? 'Search, review, edit, or enroll registered cafeteria Workers and staff.'
                 : activeTab === 'analytics'
                   ? 'Real-time telemetry, consumption curve, and audit clearance ledger.'
                   : activeTab === 'transport'
                     ? 'Manage food transport dispatches to other units and track date-wise analytics.'
                     : activeTab === 'feedback'
-                      ? 'Overview of employee satisfaction ratings, food quality feedback, and suggestions.'
+                      ? 'Overview of Worker satisfaction ratings, food quality feedback, and suggestions.'
                       : 'Update daily food items in Tamil/English and configure operational timings.'}
             </p>
           </div>
@@ -1952,7 +1952,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search by Name, Employee ID, or Department..."
+                    placeholder="Search by Name, Worker ID, or Department..."
                     className="w-full pl-9 pr-4 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
@@ -2486,6 +2486,11 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                         <input
                           type="text"
                           value={formData.id}
+                          onFocus={() => {
+                            if (/^(EMP|STF)-/i.test(formData.id)) {
+                              setFormData({ ...formData, id: '' });
+                            }
+                          }}
                           onChange={(e) => setFormData({ ...formData, id: e.target.value.toUpperCase() })}
                           placeholder="e.g. EMP-1011"
                           className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white font-bold"

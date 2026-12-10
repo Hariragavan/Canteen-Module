@@ -246,7 +246,7 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
         setStatusMessage('Meal Not Eligible');
         setDetailError(scanRes.message || '');
         soundEngine.playWarningBuzzer();
-        if (onErrorRef.current) onErrorRef.current(scanRes.message || 'Employee is not eligible for meals');
+        if (onErrorRef.current) onErrorRef.current(scanRes.message || 'Worker is not eligible for meals');
         setTimeout(() => {
           if (isMountedRef.current) {
             setScanState('CONNECTED');

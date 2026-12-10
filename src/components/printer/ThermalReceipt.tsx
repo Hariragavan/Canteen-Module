@@ -107,8 +107,9 @@ const ThermalSlipContent: React.FC<{
       <div className="w-full text-center text-[9.5px] font-sans font-bold text-black leading-tight tracking-tight">
         Present the slip at canteen counter
       </div>
-      <div className="w-full text-center text-[8.5px] font-sans font-bold text-black mt-0.5 mb-0 pb-0 leading-none tracking-wide">
-        Powered by TEXPLUS
+      <div className="w-full flex items-center justify-center gap-1 mt-0.5 mb-0 pb-0 leading-none">
+        <span className="text-[9px] font-black tracking-tight text-black">Suvayum</span>
+        <span className="text-[8px] font-sans font-bold text-black">by Texplus</span>
       </div>
     </div>
   );

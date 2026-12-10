@@ -65,7 +65,7 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
   const [autoResetSeconds, setAutoResetSeconds] = useState<number>(10);
   const [snacksQty, setSnacksQty] = useState<number>(1);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState<boolean>(false);
-  const [verifiedTimeoutSeconds, setVerifiedTimeoutSeconds] = useState<number>(12);
+  const [verifiedTimeoutSeconds, setVerifiedTimeoutSeconds] = useState<number>(30);
   const [shouldAutoStartCamera, setShouldAutoStartCamera] = useState<boolean>(false);
 
   // Daily token limit per person per food type (Lunch: 5/day, Tiffin & Tea/Snacks: 10/day)
@@ -301,18 +301,18 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
     setLastPrintedOrders([]);
     setSnacksQty(1);
     setAutoResetSeconds(10);
-    setVerifiedTimeoutSeconds(12);
+    setVerifiedTimeoutSeconds(30);
     setShouldAutoStartCamera(authMode === 'face');
   }, [authMode]);
 
   // Auto-close food type selection in 12 seconds after verified user, returning to scanning page
   useEffect(() => {
     if (kioskStep !== 'VERIFIED' || lastPrintedOrder) {
-      setVerifiedTimeoutSeconds(12);
+      setVerifiedTimeoutSeconds(30);
       return;
     }
 
-    setVerifiedTimeoutSeconds(12);
+    setVerifiedTimeoutSeconds(30);
     const interval = setInterval(() => {
       setVerifiedTimeoutSeconds((prev) => {
         if (prev <= 1) {
@@ -1319,4 +1319,3 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
     </div>
   );
 };
-

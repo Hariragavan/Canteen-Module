@@ -166,13 +166,13 @@ class ApiClient {
   // ==========================================================================
   public async getEmployees(): Promise<Employee[]> {
     try {
-      const res = await this.request('/employees');
+      const res = await this.request('/Workers');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       return data.map((d: any) => ({
         id: d.id,
         name: d.name,
-        dept: d.dept === 'Employee' ? 'Worker' : (d.dept || 'Worker'),
+        dept: d.dept === 'Worker' ? 'Worker' : (d.dept || 'Worker'),
         role: d.role === 'Staff' || d.dept?.toLowerCase().includes('staff') ? 'Staff' : 'Worker',
         photo: d.photo_url || '',
         confidence: d.confidence_score ?? 0.98,
@@ -210,7 +210,7 @@ class ApiClient {
         subsidy_rate: emp.subsidyRate ?? 1.0,
       };
 
-      const res = await this.request('/employees', {
+      const res = await this.request('/Workers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

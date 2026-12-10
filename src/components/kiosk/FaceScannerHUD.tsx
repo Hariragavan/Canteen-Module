@@ -135,8 +135,8 @@ export const FaceScannerHUD = forwardRef<FaceScannerHUDHandle, FaceScannerHUDPro
       const timer = setInterval(() => {
         if (!isCameraActive || isVerified || locallyVerified) return;
         const elapsed = Date.now() - cameraOpenedAtRef.current;
-        if (elapsed >= 5000) {
-          stopCamera('Camera turned off (5s inactivity). Tap to turn on.');
+        if (elapsed >= 15000) {
+          stopCamera('Camera turned off (15s inactivity). Tap to turn on.');
         }
       }, 500);
 

@@ -141,7 +141,7 @@ export const MongoDbSettingsModal: React.FC<MongoDbSettingsModalProps> = ({
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
                 <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                  <span className="text-[10px] text-slate-500 block">employees</span>
+                  <span className="text-[10px] text-slate-500 block">Workers</span>
                   <span className="text-base font-black text-slate-900 font-mono">
                     {status.counts.employees ?? 0}
                   </span>

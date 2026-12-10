@@ -242,6 +242,8 @@ export interface FoodTransportRecord {
   primaryQuantity: number;
   primaryUnit: 'kg' | 'count';
   items?: TransportItem[];
+  returnedItems?: TransportItem[];
+  returnedQuantity?: number;
   dispatchDate: string; // YYYY-MM-DD
   dispatchTime: string; // e.g. 12:30 PM
   vehicleOrDriver?: string;

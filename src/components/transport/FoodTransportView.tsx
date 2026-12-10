@@ -40,7 +40,23 @@ import {
   Sparkles,
   ClipboardList,
   Filter,
+  RotateCcw,
+  BarChart3,
+  PieChart as PieChartIcon,
 } from 'lucide-react';
+import {
+  Chart as ChartJS,
+  CategoryScale,
+  LinearScale,
+  BarElement,
+  ArcElement,
+  Title,
+  Tooltip,
+  Legend,
+} from 'chart.js';
+import { Bar, Pie } from 'react-chartjs-2';
+
+ChartJS.register(CategoryScale, LinearScale, BarElement, ArcElement, Title, Tooltip, Legend);
 
 interface MealOption {
   id: MealSlotName;
@@ -137,6 +153,12 @@ export const FoodTransportView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [filterUnit, setFilterUnit] = useState<string>('ALL');
   const [filterMeal, setFilterMeal] = useState<string>('ALL');
+  const [filterReturned, setFilterReturned] = useState<'ALL' | 'RETURNED_ONLY' | 'NO_RETURNED'>('ALL');
+
+  // Returned Food Entry State (below Dispatch button)
+  const [selectedReturnDispatchId, setSelectedReturnDispatchId] = useState<string>('');
+  const [returnDraftItems, setReturnDraftItems] = useState<TransportItem[]>([]);
+  const [returnSavedToast, setReturnSavedToast] = useState<boolean>(false);
 
   // Feedback Toasts & States
   const [dispatchSuccessToast, setDispatchSuccessToast] = useState<boolean>(false);
@@ -339,6 +361,9 @@ export const FoodTransportView: React.FC = () => {
       if (toDate && r.dispatchDate > toDate) return false;
       if (filterUnit !== 'ALL' && r.unitName !== filterUnit) return false;
       if (filterMeal !== 'ALL' && r.mealType !== filterMeal) return false;
+      const hasRet = Boolean((r.returnedQuantity && r.returnedQuantity > 0) || (r.returnedItems && r.returnedItems.some((it) => (it.quantity || 0) > 0)));
+      if (filterReturned === 'RETURNED_ONLY' && !hasRet) return false;
+      if (filterReturned === 'NO_RETURNED' && hasRet) return false;
 
       if (q) {
         const matchUnit = (r.unitName || '').toLowerCase().includes(q);
@@ -350,7 +375,95 @@ export const FoodTransportView: React.FC = () => {
 
       return true;
     });
-  }, [records, fromDate, toDate, filterUnit, filterMeal, searchQuery]);
+  }, [records, fromDate, toDate, filterUnit, filterMeal, filterReturned, searchQuery]);
+
+  // Populate returned food draft items when selecting a dispatch record
+  const buildReturnItemsFromRecord = (rec: FoodTransportRecord): TransportItem[] => {
+    const existingMap = new Map<string, number>();
+    (rec.returnedItems || []).forEach((it) => {
+      existingMap.set(it.name.trim().toLowerCase(), Number(it.quantity) || 0);
+    });
+    if (rec.items && rec.items.length > 0) {
+      return rec.items.map((it, idx) => ({
+        id: it.id || `ret_${idx}_${Date.now()}`,
+        name: it.name,
+        quantity: existingMap.get(it.name.trim().toLowerCase()) ?? 0,
+        unit: it.unit || rec.primaryUnit || 'kg',
+      }));
+    }
+    const parsedNames = (rec.menuItems || '')
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return (parsedNames.length > 0 ? parsedNames : [rec.mealType]).map((name, idx) => ({
+      id: `ret_${idx}_${Date.now()}`,
+      name,
+      quantity: existingMap.get(name.trim().toLowerCase()) ?? 0,
+      unit: rec.primaryUnit || 'kg',
+    }));
+  };
+
+  useEffect(() => {
+    if (records.length > 0 && !selectedReturnDispatchId) {
+      setSelectedReturnDispatchId(records[0].id);
+      setReturnDraftItems(buildReturnItemsFromRecord(records[0]));
+    }
+  }, [records]);
+
+  const handleSelectReturnDispatch = (id: string) => {
+    setSelectedReturnDispatchId(id);
+    const rec = records.find((r) => r.id === id);
+    if (rec) {
+      setReturnDraftItems(buildReturnItemsFromRecord(rec));
+    } else {
+      setReturnDraftItems([]);
+    }
+  };
+
+  const handleSaveReturnedFood = async () => {
+    const rec = records.find((r) => r.id === selectedReturnDispatchId);
+    if (!rec) return;
+    const cleaned = returnDraftItems
+      .map((it) => ({ ...it, quantity: Math.max(0, Number(it.quantity) || 0) }))
+      .filter((it) => it.quantity > 0);
+    const totalReturned = cleaned.reduce((sum, it) => sum + it.quantity, 0);
+    const updated: FoodTransportRecord = {
+      ...rec,
+      returnedItems: cleaned,
+      returnedQuantity: totalReturned,
+    };
+    await canteenService.addFoodTransport(updated);
+    refreshData();
+    soundEngine.playVerificationChime();
+    setReturnSavedToast(true);
+    setTimeout(() => setReturnSavedToast(false), 3000);
+  };
+
+  // Returned Food Chart Data (Bar by Menu Item, Pie by Unit)
+  const returnedByItem = useMemo(() => {
+    const map = new Map<string, number>();
+    filteredRecords.forEach((r) => {
+      (r.returnedItems || []).forEach((it) => {
+        if ((it.quantity || 0) > 0) {
+          map.set(it.name, (map.get(it.name) || 0) + Number(it.quantity));
+        }
+      });
+    });
+    return Array.from(map.entries());
+  }, [filteredRecords]);
+
+  const returnedByUnit = useMemo(() => {
+    const map = new Map<string, number>();
+    filteredRecords.forEach((r) => {
+      const qty =
+        (r.returnedItems || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0) ||
+        Number(r.returnedQuantity || 0);
+      if (qty > 0) {
+        map.set(r.unitName, (map.get(r.unitName) || 0) + qty);
+      }
+    });
+    return Array.from(map.entries());
+  }, [filteredRecords]);
 
   // Analytics KPI Summary
   const totalDispatches = filteredRecords.length;
@@ -957,6 +1070,114 @@ export const FoodTransportView: React.FC = () => {
               </button>
             </div>
           </form>
+
+          {/* RETURNED FOOD DETAILS SECTION (Below Dispatch Button) */}
+          <div className="mt-6 pt-5 border-t border-slate-200 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <RotateCcw className="w-4 h-4 text-amber-600" />
+                <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+                  Returned Food Details (திரும்பப் பெறப்பட்ட உணவு விவரங்கள்)
+                </h3>
+              </div>
+              {returnSavedToast && (
+                <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+                  ✓ Returned Food Saved
+                </span>
+              )}
+            </div>
+
+            {records.length === 0 ? (
+              <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                No dispatched food records available yet. Dispatch a meal above first to record returned quantities.
+              </p>
+            ) : (
+              <div className="bg-amber-50/50 border border-amber-200/80 rounded-2xl p-4 flex flex-col gap-3">
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-bold text-slate-700">
+                    Select Dispatched Meal to Enter Returned Quantities:
+                  </label>
+                  <select
+                    value={selectedReturnDispatchId}
+                    onChange={(e) => handleSelectReturnDispatch(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-amber-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    {records.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.unitName} • {r.mealType} • {r.dispatchDate} ({r.primaryQuantity} {r.primaryUnit})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {returnDraftItems.length > 0 && (() => {
+                  const selectedRec = records.find((r) => r.id === selectedReturnDispatchId);
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {returnDraftItems.map((item, idx) => {
+                        const dispatchedItem = selectedRec?.items?.find(
+                          (it) => it.name.trim().toLowerCase() === item.name.trim().toLowerCase()
+                        );
+                        const maxQty = dispatchedItem
+                          ? Number(dispatchedItem.quantity) || 0
+                          : Number(selectedRec?.primaryQuantity) || 0;
+                        return (
+                          <div
+                            key={`${item.name}-${idx}`}
+                            className="bg-white border border-amber-200 rounded-xl p-2.5 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-800 truncate" title={item.name}>
+                                {item.name}
+                              </div>
+                              <div className="text-[10px] text-slate-400 font-mono">
+                                Max: {maxQty} {item.unit}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <input
+                                type="number"
+                                min={0}
+                                max={maxQty}
+                                step="0.5"
+                                placeholder="0"
+                                value={item.quantity === 0 ? '' : item.quantity}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  const parsed = raw === '' ? 0 : parseFloat(raw);
+                                  const clamped = Number.isNaN(parsed)
+                                    ? 0
+                                    : Math.min(maxQty, Math.max(0, parsed));
+                                  setReturnDraftItems((prev) =>
+                                    prev.map((it, i) => (i === idx ? { ...it, quantity: clamped } : it))
+                                  );
+                                }}
+                                className="w-16 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-900 text-right focus:outline-none focus:ring-2 focus:ring-amber-500"
+                              />
+                              <span className="text-[10px] font-mono font-bold text-slate-500 uppercase">
+                                {item.unit}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleSaveReturnedFood}
+                    className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Save Returned Food Quantities</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1077,7 +1298,7 @@ export const FoodTransportView: React.FC = () => {
               </div>
 
               {/* Unit Dropdown */}
-              <div className="md:col-span-3">
+              <div className="md:col-span-2">
                 <select
                   value={filterUnit}
                   onChange={(e) => setFilterUnit(e.target.value)}
@@ -1093,7 +1314,7 @@ export const FoodTransportView: React.FC = () => {
               </div>
 
               {/* Meal Filter Dropdown with Dinner */}
-              <div className="md:col-span-3">
+              <div className="md:col-span-2">
                 <select
                   value={filterMeal}
                   onChange={(e) => setFilterMeal(e.target.value)}
@@ -1104,6 +1325,19 @@ export const FoodTransportView: React.FC = () => {
                   <option value="Lunch">🍛 Lunch (மதியம்)</option>
                   <option value="Tea/Snacks">☕ Tea & Snacks (மாலை)</option>
                   <option value="Dinner">🌙 Dinner (இரவு உணவு)</option>
+                </select>
+              </div>
+
+              {/* Returned Food Filter */}
+              <div className="md:col-span-2">
+                <select
+                  value={filterReturned}
+                  onChange={(e) => setFilterReturned(e.target.value as 'ALL' | 'RETURNED_ONLY' | 'NO_RETURNED')}
+                  className="w-full px-3 py-2 bg-amber-50/70 border border-amber-200 rounded-xl text-xs font-bold text-amber-900 focus:outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer"
+                >
+                  <option value="ALL">All (Dispatch & Returned)</option>
+                  <option value="RETURNED_ONLY">↩ Returned Food Only</option>
+                  <option value="NO_RETURNED">✓ No Returned Food</option>
                 </select>
               </div>
             </div>
@@ -1126,6 +1360,76 @@ export const FoodTransportView: React.FC = () => {
                 >
                   <X className="w-4 h-4" />
                 </button>
+              )}
+            </div>
+          </div>
+
+          {/* Returned Food Analytics Charts (Bar & Pie) Above Dispatch Table */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="bg-white border border-slate-200/90 rounded-3xl p-4 shadow-xs">
+              <div className="flex items-center gap-2 mb-3">
+                <BarChart3 className="w-4 h-4 text-amber-600" />
+                <h4 className="text-xs sm:text-sm font-bold text-slate-900">
+                  Returned Food by Menu Item (Bar Chart)
+                </h4>
+              </div>
+              {returnedByItem.length === 0 ? (
+                <p className="text-xs text-slate-400 py-8 text-center">No returned food recorded for current filter.</p>
+              ) : (
+                <div className="h-52">
+                  <Bar
+                    data={{
+                      labels: returnedByItem.map(([name]) => name),
+                      datasets: [
+                        {
+                          label: 'Returned Qty',
+                          data: returnedByItem.map(([, qty]) => qty),
+                          backgroundColor: 'rgba(245, 158, 11, 0.8)',
+                          borderColor: 'rgb(217, 119, 6)',
+                          borderWidth: 1,
+                          borderRadius: 6,
+                        },
+                      ],
+                    }}
+                    options={{
+                      responsive: true,
+                      maintainAspectRatio: false,
+                      plugins: { legend: { display: false } },
+                      scales: { y: { beginAtZero: true } },
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white border border-slate-200/90 rounded-3xl p-4 shadow-xs">
+              <div className="flex items-center gap-2 mb-3">
+                <PieChartIcon className="w-4 h-4 text-rose-600" />
+                <h4 className="text-xs sm:text-sm font-bold text-slate-900">
+                  Returned Food Share by Unit (Pie Chart)
+                </h4>
+              </div>
+              {returnedByUnit.length === 0 ? (
+                <p className="text-xs text-slate-400 py-8 text-center">No returned food recorded for current filter.</p>
+              ) : (
+                <div className="h-52 flex items-center justify-center">
+                  <Pie
+                    data={{
+                      labels: returnedByUnit.map(([unit]) => unit),
+                      datasets: [
+                        {
+                          data: returnedByUnit.map(([, qty]) => qty),
+                          backgroundColor: ['#f59e0b', '#ef4444', '#10b981', '#3b82f6', '#8b5cf6', '#ec4899'],
+                        },
+                      ],
+                    }}
+                    options={{
+                      responsive: true,
+                      maintainAspectRatio: false,
+                      plugins: { legend: { position: 'right' } },
+                    }}
+                  />
+                </div>
               )}
             </div>
           </div>
@@ -1220,15 +1524,19 @@ export const FoodTransportView: React.FC = () => {
 
                           {/* Menu Items */}
                           <td className="px-4 py-3">
-                            <div className="font-medium text-slate-800 max-w-xs line-clamp-2">
-                              {r.menuItems}
+                            <div className="font-medium text-slate-800 max-w-xs">
+                              {hasBreakdown
+                                ? r.items!
+                                    .map((it) => `${it.name} (${it.quantity} ${it.unit})`)
+                                    .join(', ')
+                                : `${r.menuItems} (${r.primaryQuantity} ${r.primaryUnit})`}
                             </div>
-                            {hasBreakdown && (
-                              <div className="text-[10px] text-emerald-700 font-semibold mt-1">
-                                ↳{' '}
-                                {r.items!
-                                  .map((it) => `${it.name}: ${it.quantity} ${it.unit}`)
-                                  .join(', ')}
+                            {((r.returnedItems && r.returnedItems.length > 0) || (r.returnedQuantity || 0) > 0) && (
+                              <div className="text-[10px] text-rose-700 bg-rose-50 border border-rose-200 rounded-md px-2 py-0.5 font-bold mt-1 inline-block">
+                                ↩ Returned:{' '}
+                                {r.returnedItems && r.returnedItems.length > 0
+                                  ? r.returnedItems.map((it) => `${it.name} (${it.quantity} ${it.unit})`).join(', ')
+                                  : `${r.returnedQuantity} ${r.primaryUnit}`}
                               </div>
                             )}
                           </td>
@@ -1255,9 +1563,15 @@ export const FoodTransportView: React.FC = () => {
 
                           {/* Status */}
                           <td className="px-4 py-3 text-center whitespace-nowrap">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              ✓ {r.status}
-                            </span>
+                            {((r.returnedItems && r.returnedItems.length > 0) || (r.returnedQuantity || 0) > 0) ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                ↩ Returned
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                ✓ {r.status}
+                              </span>
+                            )}
                           </td>
 
                           {/* Delete Action */}
