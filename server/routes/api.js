@@ -1489,7 +1489,14 @@ let latestEsp32QrScan = null;
 
 router.post('/qr/ingest', async (req, res) => {
   try {
-    const raw = req.body?.QR ?? req.body?.qr ?? req.body?.qr_id ?? req.body?.code ?? '';
+    const raw =
+      req.body?.D10 ??
+      req.body?.d10 ??
+      req.body?.QR ??
+      req.body?.qr ??
+      req.body?.qr_id ??
+      req.body?.code ??
+      '';
     const qrCode = String(raw).trim();
     if (!qrCode) {
       return res.status(400).json({ ok: false, error: 'Missing QR payload' });
