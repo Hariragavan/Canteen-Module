@@ -140,8 +140,11 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
         if (!res.ok) return;
         const data = await res.json();
         if (data?.hasNew && data?.scan?.qrCode) {
+          const qrCode = String(data.scan.qrCode).trim();
           lastEsp32ScanAtRef.current = data.scan.receivedAt || Date.now();
-          handleVerify(data.scan.qrCode);
+          if (qrCode && qrCode !== '0') {
+            handleVerify(qrCode);
+          }
         }
       } catch {
         // Ignore transient network errors while polling
