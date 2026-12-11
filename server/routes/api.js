@@ -1490,8 +1490,8 @@ let latestEsp32QrScan = null;
 router.post('/qr/ingest', async (req, res) => {
   try {
     const raw =
-      req.body?.D22 ??
-      req.body?.d22 ??
+      req.body?.D10 ??
+      req.body?.d10 ??
       req.body?.QR ??
       req.body?.qr ??
       req.body?.qr_id ??
