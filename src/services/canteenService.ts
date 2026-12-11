@@ -595,8 +595,10 @@ class CanteenService {
 
     for (let i = 0; i < count; i++) {
       const tokenNo = this.tokenSeq++;
-      const uniqueSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
-      const orderUuid = `ORD-${Date.now().toString(36).toUpperCase()}-${tokenNo}-${uniqueSuffix}`;
+      const timePart = Date.now().toString(36).toUpperCase().slice(-5).padStart(5, '0');
+      const randPart = Math.random().toString(36).substring(2, 4).toUpperCase().padStart(2, '0');
+      const numPart = String(tokenNo % 1000).padStart(3, '0');
+      const orderUuid = `ORD-${timePart}${randPart}-${numPart}`;
 
       const newOrder: Order = {
         id: orderUuid.toLowerCase(),
