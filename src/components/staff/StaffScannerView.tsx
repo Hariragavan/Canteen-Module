@@ -131,6 +131,25 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
     loadOrders();
   }, [loadOrders]);
 
+  // Poll ESP32 QR reader ingest endpoint for automatic counter verification
+  const lastEsp32ScanAtRef = useRef<number>(Date.now());
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/qr/latest?since=${lastEsp32ScanAtRef.current}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data?.hasNew && data?.scan?.qrCode) {
+          lastEsp32ScanAtRef.current = data.scan.receivedAt || Date.now();
+          handleVerify(data.scan.qrCode);
+        }
+      } catch {
+        // Ignore transient network errors while polling
+      }
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [handleVerify]);
+
   // Global Hardware 2D Barcode Gun scan response
   useEffect(() => {
     if (scannedBarcode && scannedBarcode.timestamp !== lastHandledScanTimestampRef.current) {

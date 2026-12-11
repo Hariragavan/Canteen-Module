@@ -1482,4 +1482,34 @@ router.post('/mantra/capture', async (req, res) => {
   }
 });
 
+// ============================================================================
+// ESP32 QR READER INGESTION & COUNTER POLLING
+// ============================================================================
+let latestEsp32QrScan = null;
+
+router.post('/qr/ingest', async (req, res) => {
+  try {
+    const raw = req.body?.QR ?? req.body?.qr ?? req.body?.qr_id ?? req.body?.code ?? '';
+    const qrCode = String(raw).trim();
+    if (!qrCode) {
+      return res.status(400).json({ ok: false, error: 'Missing QR payload' });
+    }
+    latestEsp32QrScan = {
+      qrCode,
+      receivedAt: Date.now(),
+    };
+    return res.json({ ok: true, qrCode, receivedAt: latestEsp32QrScan.receivedAt });
+  } catch (error) {
+    return res.status(500).json({ ok: false, error: error.message || 'QR ingest error' });
+  }
+});
+
+router.get('/qr/latest', (req, res) => {
+  const since = Number(req.query?.since || 0);
+  if (!latestEsp32QrScan || latestEsp32QrScan.receivedAt <= since) {
+    return res.json({ hasNew: false, scan: null });
+  }
+  return res.json({ hasNew: true, scan: latestEsp32QrScan });
+});
+
 export default router;
