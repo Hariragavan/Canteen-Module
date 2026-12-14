@@ -1546,9 +1546,9 @@ router.get('/qr/latest', async (req, res) => {
     // Fallback to in-memory scan
   }
   if (!scan || scan.receivedAt <= since) {
-    return res.json({ hasNew: false, scan: null });
+    return res.json({ hasNew: false, D10: null, scan: null });
   }
-  return res.json({ hasNew: true, scan });
+  return res.json({ hasNew: true, D10: scan.qrCode, scan });
 });
 
 export default router;
