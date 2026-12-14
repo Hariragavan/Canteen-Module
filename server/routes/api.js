@@ -1501,22 +1501,54 @@ router.post('/qr/ingest', async (req, res) => {
     if (!qrCode || qrCode === '0') {
       return res.json({ ok: true, ignored: true, reason: 'Empty or 0 QR value' });
     }
-    latestEsp32QrScan = {
-      qrCode,
-      receivedAt: Date.now(),
-    };
-    return res.json({ ok: true, qrCode, receivedAt: latestEsp32QrScan.receivedAt });
+    const receivedAt = Date.now();
+    latestEsp32QrScan = { qrCode, receivedAt };
+
+    // Persist to MongoDB so Vercel serverless /api/qr/latest sees it across instances
+    try {
+      const db = Order.db?.db;
+      if (db) {
+        await db.collection('qr_ingest_state').updateOne(
+          { _id: 'latest' },
+          { $set: { qrCode, receivedAt } },
+          { upsert: true }
+        );
+      }
+    } catch (dbErr) {
+      console.warn('qr_ingest_state persist warning:', dbErr?.message || dbErr);
+    }
+
+    const existingOrder = await Order.findOne({ orderUuid: qrCode }).lean();
+    const orderStatus = !existingOrder
+      ? 'NOT_FOUND'
+      : existingOrder.status === 'SERVED'
+      ? 'ALREADY_SCANNED'
+      : 'PENDING_SERVE';
+
+    return res.json({ ok: true, qrCode, receivedAt, orderStatus });
   } catch (error) {
     return res.status(500).json({ ok: false, error: error.message || 'QR ingest error' });
   }
 });
 
-router.get('/qr/latest', (req, res) => {
+router.get('/qr/latest', async (req, res) => {
   const since = Number(req.query?.since || 0);
-  if (!latestEsp32QrScan || latestEsp32QrScan.receivedAt <= since) {
+  let scan = latestEsp32QrScan;
+  try {
+    const db = Order.db?.db;
+    if (db) {
+      const doc = await db.collection('qr_ingest_state').findOne({ _id: 'latest' });
+      if (doc && doc.qrCode && (!scan || (doc.receivedAt || 0) >= scan.receivedAt)) {
+        scan = { qrCode: doc.qrCode, receivedAt: doc.receivedAt };
+      }
+    }
+  } catch {
+    // Fallback to in-memory scan
+  }
+  if (!scan || scan.receivedAt <= since) {
     return res.json({ hasNew: false, scan: null });
   }
-  return res.json({ hasNew: true, scan: latestEsp32QrScan });
+  return res.json({ hasNew: true, scan });
 });
 
 export default router;
