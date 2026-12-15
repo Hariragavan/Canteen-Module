@@ -221,11 +221,11 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
 
       if (scanRes.status === 'ALREADY_COLLECTED') {
         if (activeMealSlot === 'Lunch' && scanRes.employee) {
-          setScanState('APPROVED');
+          setScanState('CONNECTED');
           setStatusMessage('Verified');
           setDetailError(`${scanRes.employee.name} (${scanRes.employee.id})`);
           soundEngine.playVerificationChime();
-          onUserIdentifiedRef.current(scanRes.employee, scanRes.matchedFinger);
+          onUserIdentifiedRef.current(scanRes.employee, scanRes.matchedFinger || 'Right Index');
           return;
         }
         setScanState('TRY_AGAIN');
