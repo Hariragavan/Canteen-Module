@@ -58,6 +58,16 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
   });
 
   useEffect(() => {
+    const syncFromStorage = () => {
+      try {
+        const saved = localStorage.getItem('suvayum_enabled_particulars');
+        if (saved) setEnabledParticulars(JSON.parse(saved));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('suvayum_particulars_updated', syncFromStorage);
+    window.addEventListener('storage', syncFromStorage);
     fetch('/api/settings/particulars')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -67,6 +77,10 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
         }
       })
       .catch(() => {});
+    return () => {
+      window.removeEventListener('suvayum_particulars_updated', syncFromStorage);
+      window.removeEventListener('storage', syncFromStorage);
+    };
   }, []);
   const [currentEmployee, setCurrentEmployee] = useState<Employee | null>(null);
   const [verificationError, setVerificationError] = useState<string | null>(null);
@@ -1078,7 +1092,42 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
                   style={{ scrollbarWidth: 'thin' }}
                 >
                   {(() => {
-                    const validSlots: MealSlotConfig[] = (mealSlots && mealSlots.length > 0 ? mealSlots : DEFAULT_MEAL_SLOTS)
+                    const baseSlots: MealSlotConfig[] = (mealSlots && mealSlots.length > 0 ? [...mealSlots] : [...DEFAULT_MEAL_SLOTS]);
+                    if (enabledParticulars['Morning Tea/Snacks'] && !baseSlots.some((s) => (s.name as string) === 'Morning Tea/Snacks')) {
+                      baseSlots.push({
+                        name: 'Morning Tea/Snacks' as any,
+                        tamilDisplayName: 'காலை தேநீர் & ஸ்நாக்ஸ்',
+                        displayName: 'Morning Tea & Snacks',
+                        emoji: '☕',
+                        category: 'Snacks',
+                        description: 'Morning Tea & Snacks',
+                        isEligible: true,
+                        startTime: '10:00',
+                        endTime: '11:00',
+                        rate: 7,
+                        menu: 'வடை, சமோசா, ஸ்பெஷல் டீ',
+                        items: ['வடை', 'சமோசா', 'ஸ்பெஷல் டீ'],
+                        isActive: true,
+                      } as unknown as MealSlotConfig);
+                    }
+                    if (enabledParticulars['Dinner'] && !baseSlots.some((s) => s.name === 'Dinner')) {
+                      baseSlots.push({
+                        name: 'Dinner' as any,
+                        tamilDisplayName: 'இரவு உணவு',
+                        displayName: 'Dinner',
+                        emoji: '🌙',
+                        category: 'Dinner',
+                        description: 'Dinner',
+                        isEligible: true,
+                        startTime: '19:30',
+                        endTime: '21:30',
+                        rate: 40,
+                        menu: 'சப்பாத்தி, குருமா, சாதம், ரசம்',
+                        items: ['சப்பாத்தி', 'குருமா', 'சாதம்', 'ரசம்'],
+                        isActive: true,
+                      } as unknown as MealSlotConfig);
+                    }
+                    const validSlots: MealSlotConfig[] = baseSlots
                       .filter((s: MealSlotConfig) => s.isActive !== false && enabledParticulars[s.name] !== false);
                     const slotsToShow: MealSlotConfig[] = validSlots.length > 0 ? validSlots : DEFAULT_MEAL_SLOTS;
 
@@ -1129,11 +1178,18 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
                                   <h4 className="font-black text-slate-900 text-base sm:text-lg tracking-tight">
                                     {slot.name}
                                   </h4>
-                                  {slot.tamilDisplayName && (
-                                    <span className="font-black text-slate-900 text-base sm:text-lg tracking-tight">
-                                      / {slot.name === 'Tiffin' || slot.tamilDisplayName === 'டிபன்' ? 'காலை உணவு' : slot.tamilDisplayName}
-                                    </span>
-                                  )}
+                                  <span className="font-black text-slate-900 text-base sm:text-lg tracking-tight">
+                                    /{' '}
+                                    {slot.name === 'Tiffin' || slot.tamilDisplayName === 'டிபன்'
+                                      ? 'காலை உணவு'
+                                      : slot.name === 'Lunch'
+                                      ? 'மதிய உணவு'
+                                      : (slot.name as string) === 'Dinner'
+                                      ? 'இரவு உணவு'
+                                      : (slot.name as string) === 'Morning Tea/Snacks'
+                                      ? 'காலை தேநீர் & ஸ்நாக்ஸ்'
+                                      : slot.tamilDisplayName || 'தேநீர் & ஸ்நாக்ஸ்'}
+                                  </span>
                                   {isCurrentTimeSlot && (
                                     <span className="text-[9px] font-mono px-2 py-0.5 rounded-full font-bold bg-emerald-600 text-white animate-pulse">
                                       Active Now

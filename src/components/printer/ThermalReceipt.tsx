@@ -67,25 +67,68 @@ const ThermalSlipContent: React.FC<{
             </span>
           </div>
 
-          {/* Meal Logo (Exact B&W Image, No Outer Box) */}
+          {/* Meal Logo (Pure Inline SVG Code, No Image, No Outer Box) */}
           <div className="flex items-center justify-center py-0.5 my-0.5">
-            <img
-              src={
-                ord.meal === 'Lunch'
-                  ? '/lunch-bw.png'
-                  : ord.meal === 'Tiffin'
-                  ? '/tiffin-bw.png'
-                  : '/tea-snacks-bw.png'
-              }
-              alt={ord.meal}
-              className="h-12 w-12 object-contain contrast-200"
-            />
+            {ord.meal === 'Lunch' ? (
+              <svg viewBox="0 0 100 100" className="h-12 w-12" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="50" cy="50" r="46" stroke="#000" strokeWidth="3.2" fill="#fff" />
+                <path d="M41 25c-2-4 2-7 0-11M50 23c-2-4 2-7 0-11M59 25c-2-4 2-7 0-11" stroke="#000" strokeWidth="2.6" strokeLinecap="round" />
+                <path d="M31 44c4-9 34-9 38 0" stroke="#000" strokeWidth="2.4" fill="#fff" />
+                <path d="M29 44h42c0 12-9 19-21 19s-21-7-21-19Z" fill="#000" />
+                <ellipse cx="22" cy="50" rx="10" ry="5" fill="#fff" stroke="#000" strokeWidth="2.2" />
+                <path d="M12 50c0 6 4 10 10 10s10-4 10-10Z" fill="#000" />
+                <ellipse cx="34" cy="60" rx="10" ry="5" fill="#fff" stroke="#000" strokeWidth="2.2" />
+                <path d="M24 60c0 6 4 10 10 10s10-4 10-10Z" fill="#000" />
+                <path d="M51 67l23-17c3 8-2 16-10 19-6 2-11 0-13-2Z" fill="#fff" stroke="#000" strokeWidth="2.2" strokeLinejoin="round" />
+                <text x="50" y="85" textAnchor="middle" fill="#000" fontSize="13" fontWeight="900" fontFamily="sans-serif">LUNCH</text>
+              </svg>
+            ) : ord.meal === 'Tiffin' ? (
+              <svg viewBox="0 0 100 100" className="h-12 w-12" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="50" cy="50" r="46" stroke="#000" strokeWidth="3.2" fill="#fff" />
+                <path d="M41 25c-2-4 2-7 0-11M50 23c-2-4 2-7 0-11M59 25c-2-4 2-7 0-11" stroke="#000" strokeWidth="2.6" strokeLinecap="round" />
+                <path d="M24 44l46-13c5 2 6 13 1 17l-45 6c-4-2-4-8-2-10Z" fill="#fff" stroke="#000" strokeWidth="2.6" strokeLinejoin="round" />
+                <ellipse cx="70" cy="40" rx="4" ry="8" stroke="#000" strokeWidth="2" fill="#fff" />
+                <ellipse cx="26" cy="54" rx="10" ry="5" fill="#fff" stroke="#000" strokeWidth="2.2" />
+                <path d="M16 54c0 6 4 10 10 10s10-4 10-10Z" fill="#000" />
+                <path d="M45 62c0-7 7-11 14-11s14 4 14 11c0 4-6 6-14 6s-14-2-14-6Z" fill="#fff" stroke="#000" strokeWidth="2.4" />
+                <path d="M33 66c0-7 7-11 14-11s14 4 14 11c0 4-6 6-14 6s-14-2-14-6Z" fill="#fff" stroke="#000" strokeWidth="2.4" />
+                <text x="50" y="85" textAnchor="middle" fill="#000" fontSize="13" fontWeight="900" fontFamily="sans-serif">TIFFIN</text>
+              </svg>
+            ) : (ord.meal as string) === 'Dinner' ? (
+              <svg viewBox="0 0 100 100" className="h-12 w-12" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="50" cy="50" r="46" stroke="#000" strokeWidth="3.2" fill="#fff" />
+                <path d="M56 14a11 11 0 1 0 12 15 9 9 0 0 1-12-15Z" fill="#000" />
+                <circle cx="34" cy="22" r="2" fill="#000" />
+                <circle cx="72" cy="20" r="1.5" fill="#000" />
+                <ellipse cx="50" cy="56" rx="28" ry="12" fill="#fff" stroke="#000" strokeWidth="2.8" />
+                <ellipse cx="42" cy="54" rx="11" ry="6" fill="#000" />
+                <path d="M54 57c3-5 11-5 15 0-3 4-11 4-15 0Z" fill="#000" />
+                <text x="50" y="85" textAnchor="middle" fill="#000" fontSize="13" fontWeight="900" fontFamily="sans-serif">DINNER</text>
+              </svg>
+            ) : (
+              <svg viewBox="0 0 100 100" className="h-12 w-12" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="50" cy="50" r="46" stroke="#000" strokeWidth="3.2" fill="#fff" />
+                <path d="M41 24c-2-4 2-7 0-11M50 22c-2-4 2-7 0-11M59 24c-2-4 2-7 0-11" stroke="#000" strokeWidth="2.6" strokeLinecap="round" />
+                <path d="M34 36h32v14c0 9-7 15-16 15s-16-6-16-15V36Z" fill="#fff" stroke="#000" strokeWidth="2.8" />
+                <path d="M66 40h6a5 5 0 0 1 0 10h-6" stroke="#000" strokeWidth="2.8" strokeLinecap="round" />
+                <path d="M22 65c8 5 48 5 56 0" stroke="#000" strokeWidth="3" strokeLinecap="round" />
+                <path d="M46 53c3-6 9-6 9-6s0 6-6 9c-2 1-3-1-3-3Z" fill="#000" />
+                <path d="M20 62l10-16 10 16H20Z" fill="#fff" stroke="#000" strokeWidth="2.4" strokeLinejoin="round" />
+                <path d="M31 64l10-16 10 16H31Z" fill="#fff" stroke="#000" strokeWidth="2.4" strokeLinejoin="round" />
+                <text x="50" y="79" textAnchor="middle" fill="#000" fontSize="9.5" fontWeight="900" fontFamily="sans-serif">TEA &amp;</text>
+                <text x="50" y="89" textAnchor="middle" fill="#000" fontSize="9.5" fontWeight="900" fontFamily="sans-serif">SNACKS</text>
+              </svg>
+            )}
           </div>
 
           {/* Food Type Box */}
           <div className="border-2 border-black text-center py-1 px-1 flex flex-col justify-center mt-auto">
             <div className="font-black text-[14px] text-black leading-tight">
-              {tamilMealName}
+              {(ord.meal as string) === 'Dinner'
+                ? 'இரவு உணவு'
+                : (ord.meal as string) === 'Morning Tea/Snacks'
+                ? 'காலை தேநீர் & ஸ்நாக்ஸ்'
+                : tamilMealName}
             </div>
             <div className="border-t-2 border-black font-black text-base text-black leading-tight pt-0.5 mt-0.5">
               {ord.meal}

@@ -2232,7 +2232,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                     <div className="flex flex-col gap-2">
                       {[
                         { key: 'Tiffin', label: 'Tiffin (காலை உணவு)' },
-                        { key: 'Morning Tea/Snacks', label: 'Morning Tea & Snacks' },
+                        { key: 'Morning Tea/Snacks', label: 'Morning Tea & Snacks (காலை தேநீர் & ஸ்நாக்ஸ்)' },
                         { key: 'Lunch', label: 'Lunch (மதிய உணவு)' },
                         { key: 'Tea/Snacks', label: 'Evening Tea & Snacks (தேநீர் & ஸ்நாக்ஸ்)' },
                         { key: 'Dinner', label: 'Dinner (இரவு உணவு)' },
@@ -2268,6 +2268,48 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                         type="button"
                         onClick={async () => {
                           localStorage.setItem('suvayum_enabled_particulars', JSON.stringify(enabledParticulars));
+                          // Ensure enabled particulars exist in adminMealSlots (e.g. Dinner, Morning Tea/Snacks)
+                          const extras: Record<string, MealSlotConfig> = {
+                            'Morning Tea/Snacks': {
+                              name: 'Morning Tea/Snacks' as any,
+                              tamilDisplayName: 'காலை தேநீர் & ஸ்நாக்ஸ்',
+                              displayName: 'Morning Tea & Snacks',
+                              emoji: '☕',
+                              category: 'Snacks',
+                              description: 'Morning Tea & Snacks',
+                              isEligible: true,
+                              startTime: '10:00',
+                              endTime: '11:00',
+                              rate: 7,
+                              menu: 'வடை, சமோசா, ஸ்பெஷல் டீ',
+                              items: ['வடை', 'சமோசா', 'ஸ்பெஷல் டீ'],
+                              isActive: true,
+                            } as unknown as MealSlotConfig,
+                            Dinner: {
+                              name: 'Dinner' as any,
+                              tamilDisplayName: 'இரவு உணவு',
+                              displayName: 'Dinner',
+                              emoji: '🌙',
+                              category: 'Dinner',
+                              description: 'Dinner',
+                              isEligible: true,
+                              startTime: '19:30',
+                              endTime: '21:30',
+                              rate: 40,
+                              menu: 'சப்பாத்தி, குருமா, சாதம், ரசம்',
+                              items: ['சப்பாத்தி', 'குருமா', 'சாதம்', 'ரசம்'],
+                              isActive: true,
+                            } as unknown as MealSlotConfig,
+                          };
+                          let updatedSlots = [...adminMealSlots];
+                          Object.entries(extras).forEach(([key, defSlot]) => {
+                            if (enabledParticulars[key] && !updatedSlots.some((s) => s.name === key)) {
+                              updatedSlots.push(defSlot);
+                            }
+                          });
+                          setAdminMealSlots(updatedSlots);
+                          await canteenService.updateMealSlots(updatedSlots);
+                          window.dispatchEvent(new Event('suvayum_particulars_updated'));
                           try {
                             await fetch('/api/settings/particulars', {
                               method: 'POST',
@@ -2290,7 +2332,9 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
 
               {/* Slot Switcher Pills */}
               <div className="flex items-center space-x-2 bg-slate-100 p-1.5 rounded-2xl border border-slate-200 overflow-x-auto">
-                {adminMealSlots.map((s) => {
+                {adminMealSlots
+                  .filter((s) => enabledParticulars[s.name] !== false)
+                  .map((s) => {
                   const isCurrent = s.name === activeAdminSlot;
                   return (
                     <button
@@ -2332,7 +2376,10 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                 };
 
                 const handleSaveMenu = async () => {
-                  await canteenService.updateMealSlots(adminMealSlots);
+                  const todayStr = new Date().toISOString().slice(0, 10);
+                  if (menuDate === todayStr) {
+                    await canteenService.updateMealSlots(adminMealSlots);
+                  }
                   try {
                     await fetch('/api/menu-by-date', {
                       method: 'POST',
@@ -2435,7 +2482,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                           <Sparkles className="w-3 h-3 text-amber-500" />
                           <span>Add dish:</span>
                         </span>
-                        {(quickTamilDishes[currentSlot.name] || quickTamilDishes.Breakfast).map((dish) => (
+                        {(quickTamilDishes[currentSlot.name] || quickTamilDishes.Tiffin || []).map((dish) => (
                           <button
                             key={dish}
                             type="button"
