@@ -216,7 +216,7 @@ router.post('/orders/batch', async (req, res) => {
 
     const docsToInsert = orders.map((ord, idx) => ({
       ...ord,
-      token: ord.token || (startToken + idx),
+      token: ((ord.token || (startToken + idx)) - 1) % 999 + 1,
       status: ord.status || 'PRINTED',
       timestamp: ord.timestamp || Date.now(),
       dateStr: ord.dateStr || today,
