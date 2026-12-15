@@ -1551,4 +1551,78 @@ router.get('/qr/latest', async (req, res) => {
   return res.json({ hasNew: true, D10: scan.qrCode, scan });
 });
 
+// ============================================================================
+// DATE-BASED MENU & ENABLED FOOD PARTICULARS SETTINGS
+// ============================================================================
+router.get('/menu-by-date', async (req, res) => {
+  try {
+    const date = String(req.query?.date || new Date().toISOString().slice(0, 10));
+    const db = Order.db?.db;
+    if (!db) return res.json({ date, slots: null });
+    const doc = await db.collection('daily_menus').findOne({ date });
+    return res.json({ date, slots: doc?.slots || null });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+router.post('/menu-by-date', async (req, res) => {
+  try {
+    const { date, slots } = req.body || {};
+    if (!date || !Array.isArray(slots)) {
+      return res.status(400).json({ error: 'date and slots array are required' });
+    }
+    const db = Order.db?.db;
+    if (db) {
+      await db.collection('daily_menus').updateOne(
+        { date: String(date) },
+        { $set: { date: String(date), slots, updatedAt: new Date() } },
+        { upsert: true }
+      );
+    }
+    return res.json({ ok: true, date, slots });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+const DEFAULT_PARTICULARS = {
+  Tiffin: true,
+  'Morning Tea/Snacks': false,
+  Lunch: true,
+  'Tea/Snacks': true,
+  Dinner: false,
+};
+
+router.get('/settings/particulars', async (_req, res) => {
+  try {
+    const db = Order.db?.db;
+    if (!db) return res.json({ particulars: DEFAULT_PARTICULARS });
+    const doc = await db.collection('app_settings').findOne({ _id: 'enabled_particulars' });
+    return res.json({ particulars: doc?.particulars || DEFAULT_PARTICULARS });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+router.post('/settings/particulars', async (req, res) => {
+  try {
+    const particulars = req.body?.particulars;
+    if (!particulars || typeof particulars !== 'object') {
+      return res.status(400).json({ error: 'particulars object is required' });
+    }
+    const db = Order.db?.db;
+    if (db) {
+      await db.collection('app_settings').updateOne(
+        { _id: 'enabled_particulars' },
+        { $set: { particulars, updatedAt: new Date() } },
+        { upsert: true }
+      );
+    }
+    return res.json({ ok: true, particulars });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 export default router;

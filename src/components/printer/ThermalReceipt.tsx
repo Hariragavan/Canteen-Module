@@ -67,9 +67,19 @@ const ThermalSlipContent: React.FC<{
             </span>
           </div>
 
-          {/* QTY Box */}
-          <div className="border-2 border-black text-center py-0.5 px-1 font-black text-xs text-black my-1">
-            QTY: 1
+          {/* Meal Logo Box (Exact Image in Black & White for Thermal Print) */}
+          <div className="border-2 border-black flex items-center justify-center py-0.5 px-1 my-1 bg-white">
+            <img
+              src={
+                ord.meal === 'Tiffin'
+                  ? '/tiffin-icon.jpg'
+                  : ord.meal === 'Lunch'
+                  ? '/lunch-icon.jpg'
+                  : '/tea-snacks-icon.jpg'
+              }
+              alt={ord.meal}
+              className="h-9 w-9 object-contain grayscale contrast-200"
+            />
           </div>
 
           {/* Food Type Box */}

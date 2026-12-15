@@ -7,6 +7,7 @@ import { FoodTransportView } from '../transport/FoodTransportView';
 import { FeedbackReviewView } from '../feedback/FeedbackReviewView';
 import {
   X,
+  Settings,
   UserPlus,
   Users,
   Trash2,
@@ -690,6 +691,52 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
   const [adminMealSlots, setAdminMealSlots] = useState<MealSlotConfig[]>([]);
   const [activeAdminSlot, setActiveAdminSlot] = useState<MealSlotName>('Tiffin');
   const [isMenuSavedToast, setIsMenuSavedToast] = useState<boolean>(false);
+  const [menuDate, setMenuDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [showParticularsSettings, setShowParticularsSettings] = useState<boolean>(false);
+  const [enabledParticulars, setEnabledParticulars] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem('suvayum_enabled_particulars');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // ignore
+    }
+    return {
+      Tiffin: true,
+      'Morning Tea/Snacks': false,
+      Lunch: true,
+      'Tea/Snacks': true,
+      Dinner: false,
+    };
+  });
+
+  useEffect(() => {
+    fetch('/api/settings/particulars')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.particulars) {
+          setEnabledParticulars(data.particulars);
+          localStorage.setItem('suvayum_enabled_particulars', JSON.stringify(data.particulars));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleMenuDateChange = async (newDate: string) => {
+    setMenuDate(newDate);
+    try {
+      const res = await fetch(`/api/menu-by-date?date=${encodeURIComponent(newDate)}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.slots) && data.slots.length > 0) {
+          setAdminMealSlots(data.slots);
+          return;
+        }
+      }
+    } catch {
+      // fallback
+    }
+    setAdminMealSlots(canteenService.getMealSlots());
+  };
 
   // Edit Mode state
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
@@ -2136,13 +2183,110 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                   </p>
                 </div>
 
-                {isMenuSavedToast && (
-                  <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl flex items-center gap-1.5 animate-in fade-in">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>Menu saved & live on Kiosk!</span>
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5">
+                    <span className="text-[11px] font-bold text-slate-600">Menu Date:</span>
+                    <input
+                      type="date"
+                      value={menuDate}
+                      onChange={(e) => handleMenuDateChange(e.target.value)}
+                      className="text-xs font-bold text-slate-900 focus:outline-none bg-transparent"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowParticularsSettings(true)}
+                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all"
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                    <span>Particulars Settings</span>
+                  </button>
+                  {isMenuSavedToast && (
+                    <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl flex items-center gap-1.5 animate-in fade-in">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      <span>Menu saved for {menuDate}!</span>
+                    </span>
+                  )}
+                </div>
               </div>
+
+              {showParticularsSettings && (
+                <div className="fixed inset-0 z-[120] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-5 flex flex-col gap-4">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                        <Settings className="w-4 h-4 text-emerald-600" />
+                        <span>Available Food Particulars (Kiosk)</span>
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => setShowParticularsSettings(false)}
+                        className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      Select which food particulars appear on the Kiosk token selection screen.
+                    </p>
+                    <div className="flex flex-col gap-2">
+                      {[
+                        { key: 'Tiffin', label: 'Tiffin (காலை உணவு)' },
+                        { key: 'Morning Tea/Snacks', label: 'Morning Tea & Snacks' },
+                        { key: 'Lunch', label: 'Lunch (மதிய உணவு)' },
+                        { key: 'Tea/Snacks', label: 'Evening Tea & Snacks (தேநீர் & ஸ்நாக்ஸ்)' },
+                        { key: 'Dinner', label: 'Dinner (இரவு உணவு)' },
+                      ].map((item) => (
+                        <label
+                          key={item.key}
+                          className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer hover:bg-slate-100"
+                        >
+                          <span className="text-xs font-bold text-slate-800">{item.label}</span>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(enabledParticulars[item.key])}
+                            onChange={(e) =>
+                              setEnabledParticulars((prev) => ({
+                                ...prev,
+                                [item.key]: e.target.checked,
+                              }))
+                            }
+                            className="w-4 h-4 accent-emerald-600 cursor-pointer"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowParticularsSettings(false)}
+                        className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          localStorage.setItem('suvayum_enabled_particulars', JSON.stringify(enabledParticulars));
+                          try {
+                            await fetch('/api/settings/particulars', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ particulars: enabledParticulars }),
+                            });
+                          } catch {
+                            // ignore
+                          }
+                          setShowParticularsSettings(false);
+                        }}
+                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        Save Particulars
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Slot Switcher Pills */}
               <div className="flex items-center space-x-2 bg-slate-100 p-1.5 rounded-2xl border border-slate-200 overflow-x-auto">
@@ -2189,6 +2333,15 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
 
                 const handleSaveMenu = async () => {
                   await canteenService.updateMealSlots(adminMealSlots);
+                  try {
+                    await fetch('/api/menu-by-date', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ date: menuDate, slots: adminMealSlots }),
+                    });
+                  } catch {
+                    // ignore
+                  }
                   soundEngine.playVerificationChime();
                   setIsMenuSavedToast(true);
                   setTimeout(() => setIsMenuSavedToast(false), 3000);

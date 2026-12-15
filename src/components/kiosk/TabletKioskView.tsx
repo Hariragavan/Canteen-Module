@@ -41,6 +41,33 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [fingerprints, setFingerprints] = useState<FingerprintRecord[]>([]);
   const [mealSlots, setMealSlots] = useState<MealSlotConfig[]>(canteenService.getMealSlots());
+  const [enabledParticulars, setEnabledParticulars] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem('suvayum_enabled_particulars');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // ignore
+    }
+    return {
+      Tiffin: true,
+      'Morning Tea/Snacks': false,
+      Lunch: true,
+      'Tea/Snacks': true,
+      Dinner: false,
+    };
+  });
+
+  useEffect(() => {
+    fetch('/api/settings/particulars')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.particulars) {
+          setEnabledParticulars(data.particulars);
+          localStorage.setItem('suvayum_enabled_particulars', JSON.stringify(data.particulars));
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [currentEmployee, setCurrentEmployee] = useState<Employee | null>(null);
   const [verificationError, setVerificationError] = useState<string | null>(null);
 
@@ -1052,7 +1079,7 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
                 >
                   {(() => {
                     const validSlots: MealSlotConfig[] = (mealSlots && mealSlots.length > 0 ? mealSlots : DEFAULT_MEAL_SLOTS)
-                      .filter((s: MealSlotConfig) => s.isActive !== false);
+                      .filter((s: MealSlotConfig) => s.isActive !== false && enabledParticulars[s.name] !== false);
                     const slotsToShow: MealSlotConfig[] = validSlots.length > 0 ? validSlots : DEFAULT_MEAL_SLOTS;
 
                     return slotsToShow.map((slot: MealSlotConfig, index: number) => {
