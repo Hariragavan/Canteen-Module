@@ -68,16 +68,32 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
   const lastHandledScanTimestampRef = useRef<number>(0);
 
   // Load orders and subscribe to real-time events
+  const [isLoadingOrders, setIsLoadingOrders] = useState<boolean>(true);
   const loadOrders = useCallback(() => {
     setOrders(canteenService.getOrders());
   }, []);
 
   useEffect(() => {
-    loadOrders();
+    let mounted = true;
+    (async () => {
+      try {
+        await canteenService.syncFromDatabase();
+      } catch (e) {
+        console.warn('Counter initial sync warning:', e);
+      } finally {
+        if (mounted) {
+          loadOrders();
+          setIsLoadingOrders(false);
+        }
+      }
+    })();
     const unsubscribe = apiClient.subscribe(() => {
       loadOrders();
     });
-    return () => unsubscribe();
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
   }, [loadOrders]);
 
   // Track fullscreen changes
@@ -149,7 +165,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
       } catch {
         // Ignore transient network errors while polling
       }
-    }, 1500);
+    }, 60000);
     return () => clearInterval(timer);
   }, [handleVerify]);
 
@@ -350,6 +366,15 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
   };
 
   const unclaimedOrders = orders.filter((o) => o.status === 'PRINTED');
+
+  if (isLoadingOrders) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3 p-6">
+        <div className="w-10 h-10 border-4 border-emerald-200 border-t-emerald-600 rounded-full animate-spin" />
+        <p className="text-sm font-bold text-slate-700">Loading Counter Data...</p>
+      </div>
+    );
+  }
   const recentDispensed = orders.slice(0, 10);
 
   return (

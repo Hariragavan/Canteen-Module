@@ -220,6 +220,14 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
       }
 
       if (scanRes.status === 'ALREADY_COLLECTED') {
+        if (activeMealSlot === 'Lunch' && scanRes.employee) {
+          setScanState('APPROVED');
+          setStatusMessage('Verified');
+          setDetailError(`${scanRes.employee.name} (${scanRes.employee.id})`);
+          soundEngine.playVerificationChime();
+          onUserIdentifiedRef.current(scanRes.employee, scanRes.matchedFinger);
+          return;
+        }
         setScanState('TRY_AGAIN');
         setStatusMessage('Meal Already Collected');
         setDetailError(

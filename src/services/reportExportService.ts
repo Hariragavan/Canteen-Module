@@ -806,6 +806,7 @@ export function exportPersonSpendingPDF(
   const sumLunch = rows.reduce((s, r) => s + r.lunchAmount, 0);
   const sumSnacks = rows.reduce((s, r) => s + r.snacksAmount, 0);
   const grandTotal = rows.reduce((s, r) => s + r.totalAmount, 0);
+  const totalTokens = rows.reduce((s, r) => s + r.tiffinCount + r.lunchCount + r.snacksCount, 0);
 
   const doc = new jsPDF({ orientation: 'landscape', format: 'a4' });
 
@@ -859,7 +860,7 @@ export function exportPersonSpendingPDF(
       `Rs. ${sumTiffin.toLocaleString()}`,
       `Rs. ${sumLunch.toLocaleString()}`,
       `Rs. ${sumSnacks.toLocaleString()}`,
-      `Rs. ${grandTotal.toLocaleString()}`,
+      `Rs. ${grandTotal.toLocaleString()} (${totalTokens})`,
     ],
   ];
 
