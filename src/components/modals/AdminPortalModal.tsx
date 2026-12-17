@@ -1237,6 +1237,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         id: cleanId,
         name: cleanName,
         dept: formData.dept,
+        unit: (formData as any).unit || 'Unit-1',
         mealEligible: formData.mealEligible,
         registrationStatus: hasFingerprint ? 'REGISTERED' : 'PENDING',
         photo: formData.photo || '',
@@ -1259,6 +1260,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
           employeeId: cleanId,
           employeeName: cleanName,
           dept: formData.dept,
+        unit: (formData as any).unit || 'Unit-1',
           sensorMake: capturedSensorMeta.make,
           deviceModel: capturedSensorMeta.model,
           sensorSerialNo: capturedSensorMeta.serialNo,
@@ -1298,7 +1300,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         : hasFace
           ? 'Face ID'
           : 'Fingerprint Touch ID';
-      const sMsg = `Successfully registered ${cleanName} (${cleanId}) with ${modesSummary}! Ready for next worker.`;
+      const savedUnit = (formData as any).unit || 'Unit-1';
+      const sMsg = `Successfully registered ${cleanName} (${cleanId}) in ${savedUnit} with ${modesSummary}! Ready for next worker.`;
       setSuccessMessage(sMsg);
       showNotification('success', 'Registration Completed', sMsg);
       loadEmployees();
@@ -1313,6 +1316,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         id: nextId,
         name: '',
         dept: formData.dept,
+        unit: (formData as any).unit || 'Unit-1',
         mealEligible: true,
         photo: '',
         face_descriptor: null,
@@ -1589,6 +1593,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         id: cleanId,
         name: cleanName,
         dept: editingEmployee.dept,
+        unit: editingEmployee.unit || 'Unit-1',
         role,
         mealEligible: editingEmployee.mealEligible !== false,
         registrationStatus: hasFp ? 'REGISTERED' : 'PENDING',
@@ -1608,6 +1613,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
             previousEmployeeId: editingOriginalId,
             employeeName: cleanName,
             dept: editingEmployee.dept,
+        unit: editingEmployee.unit || 'Unit-1',
             mealEligible: editingEmployee.mealEligible !== false,
             sensorMake: capturedSensorMeta.make,
             deviceModel: capturedSensorMeta.model,
@@ -1660,7 +1666,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       }
 
       soundEngine.playVerificationChime();
-      showNotification('success', 'User Updated', `✓ Successfully updated ${cleanName} (${cleanId})`);
+      const editedUnit = editingEmployee.unit || 'Unit-1';
+      showNotification('success', 'User Updated', `✓ Successfully updated ${cleanName} (${cleanId}) — saved in ${editedUnit}`);
       handleCancelEdit();
       loadEmployees();
       if (onRosterUpdated) onRosterUpdated();
@@ -1720,7 +1727,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       {/* ============================================================= */}
       {/* LEFT SIDEBAR NAVIGATION                                       */}
       {/* ============================================================= */}
-      <aside className={`${isSidebarCollapsed ? 'w-16' : 'w-64 sm:w-72'} shrink-0 bg-white border-r border-slate-200 flex flex-col justify-between h-full overflow-y-auto z-20 shadow-xs transition-all duration-200`}>
+      <aside className={`${isSidebarCollapsed ? 'w-16 [&_span]:hidden [&_button]:justify-center [&_button]:px-2' : 'w-64 sm:w-72'} shrink-0 bg-white border-r border-slate-200 flex flex-col justify-between h-full overflow-y-auto z-20 shadow-xs transition-all duration-200`}>
         <div className="flex flex-col">
 
           {/* 1. Brand & Portal Header */}

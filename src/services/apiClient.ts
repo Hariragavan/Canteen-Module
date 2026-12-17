@@ -173,6 +173,7 @@ class ApiClient {
         id: d.id,
         name: d.name,
         dept: d.dept === 'Worker' ? 'Worker' : (d.dept || 'Worker'),
+        unit: d.unit || 'Unit-1',
         role: d.role === 'Staff' || d.dept?.toLowerCase().includes('staff') ? 'Staff' : 'Worker',
         photo: d.photo_url || '',
         confidence: d.confidence_score ?? 0.98,
@@ -198,6 +199,7 @@ class ApiClient {
         id: emp.id,
         name: emp.name,
         dept: emp.dept,
+        unit: emp.unit || 'Unit-1',
         role: emp.role,
         photo_url: emp.photo,
         face_descriptor: emp.face_descriptor || emp.embedding || null,
@@ -227,6 +229,7 @@ class ApiClient {
         id: created.id,
         name: created.name,
         dept: created.dept,
+        unit: created.unit || 'Unit-1',
         role: created.role,
         photo: created.photo_url,
         confidence: created.confidence_score,
@@ -246,6 +249,7 @@ class ApiClient {
       if (emp.id) payload.id = emp.id;
       if (emp.name) payload.name = emp.name;
       if (emp.dept) payload.dept = emp.dept;
+      if (emp.unit !== undefined) payload.unit = emp.unit;
       if (emp.role) payload.role = emp.role;
       if (emp.photo !== undefined) payload.photo_url = emp.photo;
       if (emp.face_descriptor !== undefined) payload.face_descriptor = emp.face_descriptor;
