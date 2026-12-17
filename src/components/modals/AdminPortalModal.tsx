@@ -766,6 +766,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     id: string;
     name: string;
     dept: string;
+    unit: string;
     mealEligible: boolean;
     photo: string;
     face_descriptor: number[] | null;
@@ -773,6 +774,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     id: '',
     name: '',
     dept: 'Worker',
+    unit: 'Unit-1',
     mealEligible: true,
     photo: '',
     face_descriptor: null,
