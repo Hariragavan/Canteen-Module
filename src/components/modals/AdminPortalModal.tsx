@@ -1174,9 +1174,10 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       return;
     }
 
-    // Safety Check 1: Prevent duplicate ID
+    // Safety Check 1: Prevent duplicate ID within the same Unit
+    const targetUnit = ((formData as any).unit || 'Unit-1').trim();
     const existingIdMatch = employees.find(
-      (emp) => emp.id.toUpperCase() === cleanId
+      (emp) => emp.id.toUpperCase() === cleanId && (emp.unit || 'Unit-1').trim() === targetUnit
     );
     if (existingIdMatch) {
       soundEngine.playWarningBuzzer();
@@ -2094,7 +2095,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                             </div>
                             <p className="text-xs text-slate-500 truncate mt-0.5 font-mono">
                               <span className="font-semibold text-slate-700">{emp.id}</span> •{' '}
-                              <span className="font-sans">{emp.dept}</span>
+                              <span className="font-sans">{emp.unit || 'Unit-1'}</span>
                             </p>
                             <div className="flex flex-wrap items-center gap-1.5 mt-1">
                               {hasFaceBiometric && (
@@ -2657,7 +2658,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                     <span>Worker Information</span>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3.5">
                     {/* Full Name */}
                     <div>
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -2712,6 +2713,24 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                         {DEPARTMENTS.map((dept) => (
                           <option key={dept} value={dept}>
                             {dept}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Unit */}
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        Unit *
+                      </label>
+                      <select
+                        value={(formData as any).unit || 'Unit-1'}
+                        onChange={(e) => setFormData({ ...formData, unit: e.target.value } as any)}
+                        className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white font-bold"
+                      >
+                        {['Unit-1', 'Unit-2', 'Texplus', 'Embroidery'].map((u) => (
+                          <option key={u} value={u}>
+                            {u}
                           </option>
                         ))}
                       </select>
@@ -2997,7 +3016,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                     <span>Worker Identity & Role</span>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3.5">
                     {/* Full Name */}
                     <div>
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -3047,6 +3066,24 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                         {DEPARTMENTS.map((dept) => (
                           <option key={dept} value={dept}>
                             {dept}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Unit */}
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        Unit *
+                      </label>
+                      <select
+                        value={editingEmployee.unit || 'Unit-1'}
+                        onChange={(e) => setEditingEmployee({ ...editingEmployee, unit: e.target.value })}
+                        className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white font-bold"
+                      >
+                        {['Unit-1', 'Unit-2', 'Texplus', 'Embroidery'].map((u) => (
+                          <option key={u} value={u}>
+                            {u}
                           </option>
                         ))}
                       </select>

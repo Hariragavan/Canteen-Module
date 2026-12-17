@@ -61,12 +61,22 @@ export const KitchenAnalyticsView: React.FC = () => {
   // Filters for Operations Ledger
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedDept, setSelectedDept] = useState<string>('ALL');
+  const [selectedUnit, setSelectedUnit] = useState<string>('ALL');
   const [selectedMeal, setSelectedMeal] = useState<string>('ALL');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
 
   // Filters for Worker-Wise Spending View
   const [workerSearchQuery, setWorkerSearchQuery] = useState<string>('');
   const [workerDeptFilter, setWorkerDeptFilter] = useState<string>('ALL');
+  const [workerUnitFilter, setWorkerUnitFilter] = useState<string>('ALL');
+
+  const employeeUnitMap = useMemo(() => {
+    const map = new Map<string, string>();
+    canteenService.getEmployees().forEach((e) => {
+      map.set(e.id.toUpperCase(), e.unit || 'Unit-1');
+    });
+    return map;
+  }, [orders]);
 
   const refreshData = () => {
     setOrders(canteenService.getOrders());
@@ -236,7 +246,15 @@ export const KitchenAnalyticsView: React.FC = () => {
 
       const matchDept =
         selectedDept === 'ALL' ||
-        (o.dept ? o.dept.trim().toLowerCase() === selectedDept.toLowerCase() : false);
+        (selectedDept === 'Staff'
+          ? (o.dept || '').trim().toLowerCase() === 'staff'
+          : selectedDept === 'Worker'
+          ? (o.dept || '').trim().toLowerCase() !== 'staff'
+          : o.dept
+          ? o.dept.trim().toLowerCase() === selectedDept.toLowerCase()
+          : false);
+      const orderUnit = employeeUnitMap.get(o.userId.toUpperCase()) || 'Unit-1';
+      const matchUnit = selectedUnit === 'ALL' || orderUnit === selectedUnit;
       const matchMeal =
         selectedMeal === 'ALL' ||
         o.meal === selectedMeal ||
@@ -248,9 +266,9 @@ export const KitchenAnalyticsView: React.FC = () => {
             o.meal === 'Tea or Coffee'));
       const matchStatus = selectedStatus === 'ALL' || o.status === selectedStatus;
 
-      return matchQuery && matchDept && matchMeal && matchStatus;
+      return matchQuery && matchDept && matchUnit && matchMeal && matchStatus;
     });
-  }, [dateOrders, searchQuery, selectedDept, selectedMeal, selectedStatus]);
+  }, [dateOrders, searchQuery, selectedDept, selectedUnit, selectedMeal, selectedStatus, employeeUnitMap]);
 
   // Compute Worker-Wise Spending Rows for the selected date range
   const allWorkerRows = useMemo(() => {
@@ -267,19 +285,19 @@ export const KitchenAnalyticsView: React.FC = () => {
         r.workerId.toLowerCase().includes(q) ||
         r.dept.toLowerCase().includes(q);
       const matchDept =
-        workerDeptFilter === 'ALL' || r.dept.toLowerCase() === workerDeptFilter.toLowerCase();
-      return matchQ && matchDept;
+        workerDeptFilter === 'ALL' ||
+        (workerDeptFilter === 'Staff'
+          ? r.dept.toLowerCase() === 'staff'
+          : workerDeptFilter === 'Worker'
+          ? r.dept.toLowerCase() !== 'staff'
+          : r.dept.toLowerCase() === workerDeptFilter.toLowerCase());
+      const rowUnit = employeeUnitMap.get(r.workerId.toUpperCase()) || 'Unit-1';
+      const matchUnit = workerUnitFilter === 'ALL' || rowUnit === workerUnitFilter;
+      return matchQ && matchDept && matchUnit;
     });
-  }, [allWorkerRows, workerSearchQuery, workerDeptFilter]);
+  }, [allWorkerRows, workerSearchQuery, workerDeptFilter, workerUnitFilter, employeeUnitMap]);
 
-  // Distinct departments for filter dropdown
-  const departmentOptions = useMemo(() => {
-    const set = new Set<string>();
-    dateOrders.forEach((o) => {
-      if (o.dept && o.dept.trim()) set.add(o.dept.trim());
-    });
-    return Array.from(set).sort();
-  }, [dateOrders]);
+  // Distinct departments for filter dropdown (kept as Staff / Worker)
 
   // Worker-wise Spending Grand Totals
   const totalTiffinAmount = filteredWorkerRows.reduce((s, r) => s + r.tiffinAmount, 0);
@@ -491,7 +509,7 @@ export const KitchenAnalyticsView: React.FC = () => {
             }`}
           >
             <Users className="w-4 h-4" />
-            <span>Worker-Wise Spending Report ({filteredWorkerRows.length} Workers)</span>
+            <span>Spending Reports</span>
           </button>
         </div>
       </div>
@@ -636,9 +654,18 @@ export const KitchenAnalyticsView: React.FC = () => {
                   className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
                 >
                   <option value="ALL">All Departments</option>
-                  {departmentOptions.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
+                  <option value="Staff">Staff</option>
+                  <option value="Worker">Worker</option>
+                </select>
+                <select
+                  value={selectedUnit}
+                  onChange={(e) => setSelectedUnit(e.target.value)}
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+                >
+                  <option value="ALL">All Units</option>
+                  {['Unit-1', 'Unit-2', 'Texplus', 'Embroidery'].map((u) => (
+                    <option key={u} value={u}>
+                      {u}
                     </option>
                   ))}
                 </select>
@@ -659,7 +686,7 @@ export const KitchenAnalyticsView: React.FC = () => {
                   onChange={(e) => setSelectedStatus(e.target.value)}
                   className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
                 >
-                  <option value="ALL">All Statuses</option>
+                  <option value="ALL">All Status</option>
                   <option value="SERVED">Served</option>
                   <option value="PRINTED">Printed (Queue)</option>
                 </select>
@@ -675,6 +702,7 @@ export const KitchenAnalyticsView: React.FC = () => {
                     <th className="p-3 bg-slate-100 text-center">Worker ID</th>
                     <th className="p-3 bg-slate-100">Name</th>
                     <th className="p-3 bg-slate-100">Dept</th>
+                    <th className="p-3 bg-slate-100">Unit</th>
                     <th className="p-3 bg-slate-100 text-center">Particular</th>
                     <th className="p-3 bg-slate-100 text-right">Price</th>
                     <th className="p-3 bg-slate-100 text-center">Status</th>
@@ -704,6 +732,9 @@ export const KitchenAnalyticsView: React.FC = () => {
                           </td>
                           <td className="p-3 font-bold text-slate-900 whitespace-nowrap">{o.name}</td>
                           <td className="p-3 text-slate-600 whitespace-nowrap">{o.dept}</td>
+                          <td className="p-3 text-slate-600 whitespace-nowrap font-semibold">
+                            {employeeUnitMap.get(o.userId.toUpperCase()) || 'Unit-1'}
+                          </td>
                           <td className="p-3 font-semibold text-slate-900 text-center whitespace-nowrap">
                             <span
                               className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
@@ -831,9 +862,18 @@ export const KitchenAnalyticsView: React.FC = () => {
                 className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
               >
                 <option value="ALL">All Departments</option>
-                {departmentOptions.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
+                <option value="Staff">Staff</option>
+                <option value="Worker">Worker</option>
+              </select>
+              <select
+                value={workerUnitFilter}
+                onChange={(e) => setWorkerUnitFilter(e.target.value)}
+                className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+              >
+                <option value="ALL">All Units</option>
+                {['Unit-1', 'Unit-2', 'Texplus', 'Embroidery'].map((u) => (
+                  <option key={u} value={u}>
+                    {u}
                   </option>
                 ))}
               </select>

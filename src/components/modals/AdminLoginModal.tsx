@@ -27,7 +27,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
     const cleanId = adminId.trim();
     const cleanPass = password.trim();
 
-    const isPrimaryAdmin = cleanId.toLowerCase() === 'admin' && cleanPass === 'admin@123';
+    const isPrimaryAdmin = cleanId.toLowerCase() === 'admin' && cleanPass === 'Pr0b00k';
     const isShreeAdmin = cleanId.toLowerCase() === 'shree' && (cleanPass === 'Shree123' || cleanPass === 'shree123');
 
     if (isPrimaryAdmin || isShreeAdmin) {

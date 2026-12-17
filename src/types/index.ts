@@ -102,6 +102,7 @@ export interface Employee {
   id: string;          // e.g. EMP-1001 or STF-2001
   name: string;
   dept: string;
+  unit?: string;
   photo?: string;
   confidence?: number;
   subsidyRate: number; // 1.0 = 100% covered
@@ -158,6 +159,7 @@ export interface Order {
   userId: string;           // EMP-1001
   name: string;
   dept: string;
+  unit?: string;
   meal: MealSlotName;
   items?: any[];            // Selected dishes / vertical menu items
   rate?: number;            // Rate / price e.g. 40
@@ -175,6 +177,7 @@ export interface PersonSpendingRow {
   empId?: string; // alias for compatibility
   name: string;
   dept: string;
+  unit?: string;
   tiffinAmount: number;
   lunchAmount: number;
   snacksAmount: number;
