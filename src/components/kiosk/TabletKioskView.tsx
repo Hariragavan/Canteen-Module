@@ -553,7 +553,10 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
           
           {/* Top Live Serving Timing & Today's Menu Banner */}
           {(() => {
-            const activeSlot = mealSlots.find((s) => s.name === activeSlotName) || mealSlots[0];
+            const enabledSlots = mealSlots.filter(
+              (s) => s.isActive !== false && enabledParticulars[s.name] !== false
+            );
+            const activeSlot = enabledSlots.find((s) => s.name === activeSlotName) || enabledSlots[0];
             if (!activeSlot) return null;
 
             const format12h = (hhmm?: string) => {

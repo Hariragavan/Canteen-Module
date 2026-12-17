@@ -222,7 +222,15 @@ router.post('/orders/batch', async (req, res) => {
       dateStr: ord.dateStr || today,
     }));
 
-    const inserted = await Order.insertMany(docsToInsert);
+    // Prevent duplicate orderUuid insertion
+    const uuids = docsToInsert.map((d) => d.orderUuid).filter(Boolean);
+    const existing = uuids.length > 0
+      ? await Order.find({ orderUuid: { $in: uuids } }).select('orderUuid').lean()
+      : [];
+    const existingSet = new Set(existing.map((e) => e.orderUuid));
+    const uniqueDocs = docsToInsert.filter((d) => !d.orderUuid || !existingSet.has(d.orderUuid));
+
+    const inserted = uniqueDocs.length > 0 ? await Order.insertMany(uniqueDocs) : [];
     res.status(201).json(inserted);
   } catch (error) {
     res.status(500).json({ error: error.message });
