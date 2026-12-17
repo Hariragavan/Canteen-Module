@@ -19,6 +19,11 @@ const EmployeeSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    unit: {
+      type: String,
+      default: 'Unit-1',
+      trim: true,
+    },
     photo_url: {
       type: String,
       default: '',

@@ -686,6 +686,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'Worker' | 'Staff'>('ALL');
+  const [unitFilter, setUnitFilter] = useState<string>('ALL');
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
 
   // Menu and Serving Timings state
   const [adminMealSlots, setAdminMealSlots] = useState<MealSlotConfig[]>([]);
@@ -1681,7 +1683,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       emp.dept.toLowerCase().includes(q);
     const normalizedRole = emp.role === 'Staff' ? 'Staff' : 'Worker';
     const matchRole = roleFilter === 'ALL' || normalizedRole === roleFilter;
-    return matchQuery && matchRole;
+    const matchUnit = unitFilter === 'ALL' || (emp.unit || 'Unit-1') === unitFilter;
+    return matchQuery && matchRole && matchUnit;
   });
 
   if (!isOpen) return null;
@@ -1717,27 +1720,37 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       {/* ============================================================= */}
       {/* LEFT SIDEBAR NAVIGATION                                       */}
       {/* ============================================================= */}
-      <aside className="w-64 sm:w-72 shrink-0 bg-white border-r border-slate-200 flex flex-col justify-between h-full overflow-y-auto z-20 shadow-xs">
+      <aside className={`${isSidebarCollapsed ? 'w-16' : 'w-64 sm:w-72'} shrink-0 bg-white border-r border-slate-200 flex flex-col justify-between h-full overflow-y-auto z-20 shadow-xs transition-all duration-200`}>
         <div className="flex flex-col">
 
           {/* 1. Brand & Portal Header */}
-          <div className="p-4 sm:p-5 border-b border-slate-100 bg-white">
-            <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 rounded-2xl bg-emerald-600 flex items-center justify-center text-white font-black text-base shadow-sm shadow-emerald-600/30 shrink-0">
-                EE
-              </div>
-              <div className="min-w-0">
-                <h2 className="font-black text-slate-900 text-sm tracking-tight truncate leading-tight">
-                  Esstee Exports
-                </h2>
-                <div className="flex items-center space-x-1.5 mt-0.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  <span className="text-[11px] font-bold text-emerald-800">
-                    Admin Portal
-                  </span>
+          <div className="p-3 sm:p-4 border-b border-slate-100 bg-white flex items-center justify-between gap-2">
+            {!isSidebarCollapsed && (
+              <div className="flex items-center space-x-3 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-600 flex items-center justify-center text-white font-black text-base shadow-sm shadow-emerald-600/30 shrink-0">
+                  EE
+                </div>
+                <div className="min-w-0">
+                  <h2 className="font-black text-slate-900 text-sm tracking-tight truncate leading-tight">
+                    Esstee Exports
+                  </h2>
+                  <div className="flex items-center space-x-1.5 mt-0.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    <span className="text-[11px] font-bold text-emerald-800">
+                      Admin Portal
+                    </span>
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsSidebarCollapsed((prev) => !prev)}
+              title={isSidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+              className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs shrink-0 cursor-pointer mx-auto"
+            >
+              {isSidebarCollapsed ? '»' : '«'}
+            </button>
           </div>
 
           {/* 2. Top Quick Actions: Tablet Kiosk, Lock & Logout, Counter View */}
@@ -2027,6 +2040,18 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                   >
                     Staff
                   </button>
+                  <select
+                    value={unitFilter}
+                    onChange={(e) => setUnitFilter(e.target.value)}
+                    className="ml-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 focus:outline-none cursor-pointer"
+                  >
+                    <option value="ALL">All Units</option>
+                    {['Unit-1', 'Unit-2', 'Texplus', 'Embroidery'].map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 

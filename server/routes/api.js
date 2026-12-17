@@ -237,6 +237,23 @@ router.post('/orders/batch', async (req, res) => {
   }
 });
 
+router.patch('/orders/:orderUuid/reset', async (req, res) => {
+  try {
+    const { orderUuid } = req.params;
+    const order = await Order.findOneAndUpdate(
+      { orderUuid },
+      { $set: { status: 'PRINTED', servedAt: '' } },
+      { new: true }
+    );
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found.' });
+    }
+    return res.json(order);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 router.patch('/orders/:orderUuid/serve', async (req, res) => {
   try {
     const { orderUuid } = req.params;

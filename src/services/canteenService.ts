@@ -251,7 +251,10 @@ class CanteenService {
 
   private saveEmployeesLocal() {
     try {
-      const sanitized = this.employees.map(({ fingerprints: _fp, ...rest }) => rest);
+      const sanitized = this.employees.map(({ fingerprints: _fp, photo_url, ...rest }) => ({
+        ...rest,
+        photo_url: photo_url && photo_url.startsWith('data:') ? '' : photo_url,
+      }));
       localStorage.setItem(STORAGE_EMPLOYEES_KEY, JSON.stringify(sanitized));
     } catch (e) {
       console.warn('Failed saving Workers to localStorage:', e);

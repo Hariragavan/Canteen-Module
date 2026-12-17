@@ -375,7 +375,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
       </div>
     );
   }
-  const recentDispensed = orders.slice(0, 10);
+  const recentDispensed = orders.filter((o) => o.status === 'SERVED').slice(0, 20);
 
   return (
     <div className="w-full flex flex-col min-h-screen bg-slate-50 select-none">
@@ -887,7 +887,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center space-x-2">
                 <Utensils className="w-4 h-4 text-emerald-600" />
-                <h4 className="font-bold text-slate-900 text-sm">Today's Dispense Feed</h4>
+                <h4 className="font-bold text-slate-900 text-sm">Served Tokens</h4>
               </div>
               <span className="text-[11px] text-slate-500 font-mono flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -903,18 +903,21 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                     <th className="p-2.5">User</th>
                     <th className="p-2.5">Particular</th>
                     <th className="p-2.5">Status</th>
-                    <th className="p-2.5 rounded-r">Served Time</th>
+                    <th className="p-2.5">Served Time</th>
+                    <th className="p-2.5 rounded-r text-right">Reset</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
-                  {recentDispensed.length === 0 ? (
+                  {recentDispensed.filter((o) => o.status === 'SERVED').length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="p-4 text-center text-slate-400 italic">
-                        No orders recorded yet today
+                      <td colSpan={6} className="p-4 text-center text-slate-400 italic">
+                        No served tokens yet today
                       </td>
                     </tr>
                   ) : (
-                    recentDispensed.map((o) => (
+                    recentDispensed
+                      .filter((o) => o.status === 'SERVED')
+                      .map((o) => (
                       <tr key={o.id} className="hover:bg-slate-50 transition-colors">
                         <td className="p-2.5 font-mono font-bold text-slate-900">
                           #{o.token}
@@ -937,6 +940,28 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                         </td>
                         <td className="p-2.5 font-mono text-slate-600">
                           {o.servedAt || <span className="text-amber-600 italic">In Queue</span>}
+                        </td>
+                        <td className="p-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await fetch(`/api/orders/${encodeURIComponent(o.orderUuid)}/reset`, {
+                                  method: 'PATCH',
+                                });
+                                if (res.ok) {
+                                  await canteenService.syncFromDatabase();
+                                  loadOrders();
+                                  soundEngine.playSelectSound();
+                                }
+                              } catch {
+                                // ignore
+                              }
+                            }}
+                            className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[10px] font-bold cursor-pointer transition-all"
+                          >
+                            Reset
+                          </button>
                         </td>
                       </tr>
                     ))
