@@ -303,6 +303,7 @@ class CanteenService {
   private syncPromise: Promise<void> | null = null;
   private employeesLightPromise: Promise<void> | null = null;
   private employeesFullPromise: Promise<void> | null = null;
+  private employeesPhotosPromise: Promise<void> | null = null;
   private fingerprintsPromise: Promise<void> | null = null;
   private fingerprintsLoaded = false;
 
@@ -323,8 +324,8 @@ class CanteenService {
   }
 
   public async syncEmployeePhotos(): Promise<void> {
-    if (this.employeesFullPromise) return this.employeesFullPromise;
-    this.employeesFullPromise = (async () => {
+    if (this.employeesPhotosPromise) return this.employeesPhotosPromise;
+    this.employeesPhotosPromise = (async () => {
       try {
         const photos = await apiClient.getEmployeePhotos();
         if (photos.length > 0) {
@@ -343,10 +344,10 @@ class CanteenService {
           });
         }
       } finally {
-        this.employeesFullPromise = null;
+        this.employeesPhotosPromise = null;
       }
     })();
-    return this.employeesFullPromise;
+    return this.employeesPhotosPromise;
   }
 
   public async syncEmployeesFull(): Promise<void> {

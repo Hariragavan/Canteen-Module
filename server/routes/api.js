@@ -205,6 +205,7 @@ router.delete('/employees/:id', async (req, res) => {
     const cleanId = String(req.params.id).trim().toUpperCase();
     await Employee.findOneAndDelete({ id: cleanId });
     await Fingerprint.findOneAndDelete({ employeeId: cleanId });
+    invalidateFingerprintGalleryCache();
     res.json({ success: true, message: `Employee and fingerprint details for ${cleanId} permanently deleted.` });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -249,6 +250,7 @@ router.post('/orders/batch', async (req, res) => {
       { $inc: { lastToken: orders.length } },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
+    invalidateFingerprintGalleryCache();
 
     let startToken = counter.lastToken - orders.length + 1;
 
@@ -547,17 +549,20 @@ function extractDecryptedGalleryFromRecord(rec) {
   return items;
 }
 
-async function identifyAgainstStoredRecords(probeRaw, { excludeEmployeeId, threshold = 55, adapterHint = 'auto' } = {}) {
-  const query = { isActive: { $ne: false } };
-  if (excludeEmployeeId) {
-    query.employeeId = { $ne: String(excludeEmployeeId).trim().toUpperCase() };
-  }
-  const records = await Fingerprint.find(query).lean();
-  if (!records || records.length === 0) {
-    return { isMatch: false, score: 0, engine: 'empty-db', matchedRecord: null, matchedFinger: null };
-  }
+// In-memory decrypted fingerprint gallery cache (eliminates Atlas fetch + AES decrypt on every scan)
+const FP_CACHE_TTL_MS = 10 * 60 * 1000;
+let fpGalleryCache = null;
 
-  // Fast path: 1:N identification using ZKTeco C# Bridge zkfp2.DBIdentify / DBMatch
+function invalidateFingerprintGalleryCache() {
+  fpGalleryCache = null;
+}
+
+async function getCachedFingerprintGallery() {
+  const now = Date.now();
+  if (fpGalleryCache && now - fpGalleryCache.loadedAt < FP_CACHE_TTL_MS) {
+    return fpGalleryCache;
+  }
+  const records = await Fingerprint.find({ isActive: { $ne: false } }).lean();
   const flatGallery = [];
   for (const rec of records) {
     const items = extractDecryptedGalleryFromRecord(rec);
@@ -565,6 +570,24 @@ async function identifyAgainstStoredRecords(probeRaw, { excludeEmployeeId, thres
       flatGallery.push({ ...item, _rec: rec });
     }
   }
+  fpGalleryCache = { records, flatGallery, loadedAt: now };
+  return fpGalleryCache;
+}
+
+async function identifyAgainstStoredRecords(probeRaw, { excludeEmployeeId, threshold = 55, adapterHint = 'auto' } = {}) {
+  const excludeUpper = excludeEmployeeId ? String(excludeEmployeeId).trim().toUpperCase() : null;
+  const cached = await getCachedFingerprintGallery();
+  const records = excludeUpper
+    ? cached.records.filter((r) => String(r.employeeId).trim().toUpperCase() !== excludeUpper)
+    : cached.records;
+  if (!records || records.length === 0) {
+    return { isMatch: false, score: 0, engine: 'empty-db', matchedRecord: null, matchedFinger: null };
+  }
+
+  // Fast path: 1:N identification using ZKTeco C# Bridge zkfp2.DBIdentify / DBMatch
+  const flatGallery = excludeUpper
+    ? cached.flatGallery.filter((g) => String(g.employeeId).trim().toUpperCase() !== excludeUpper)
+    : cached.flatGallery;
 
   if ((adapterHint === 'zkteco-live20m' || adapterHint === 'auto') && flatGallery.length > 0) {
     const bridgeIdRes = await biometricAdapterManager.identifyBridge(
@@ -711,8 +734,10 @@ router.post('/fingerprints', async (req, res) => {
       }
     }
 
-    // 2. Prevent duplicate touch across all other registered workers (decrypting templates inside server memory)
-    if (norm1.rawCanonical && !finger1?.keepExisting) {
+    // 2. Prevent duplicate touch across all other registered workers
+    // Skip redundant full-DB 1:N scan if the template was already verified via enrolledCaptureId
+    const f1AlreadyVerified = Boolean(finger1?.enrolledCaptureId);
+    if (norm1.rawCanonical && !finger1?.keepExisting && !f1AlreadyVerified) {
       const dup1 = await identifyAgainstStoredRecords(norm1.rawCanonical, {
         excludeEmployeeId: lookupExistingId || cleanId,
         threshold: effThreshold,
@@ -730,7 +755,8 @@ router.post('/fingerprints', async (req, res) => {
       }
     }
 
-    if (norm2.rawCanonical && !finger2?.keepExisting) {
+    const f2AlreadyVerified = Boolean(finger2?.enrolledCaptureId);
+    if (norm2.rawCanonical && !finger2?.keepExisting && !f2AlreadyVerified) {
       const dup2 = await identifyAgainstStoredRecords(norm2.rawCanonical, {
         excludeEmployeeId: lookupExistingId || cleanId,
         threshold: effThreshold,
@@ -781,6 +807,7 @@ router.post('/fingerprints', async (req, res) => {
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
+    invalidateFingerprintGalleryCache();
 
     // Sync Employee metadata cleanly without storing any biometric template inside Employee
     await Employee.findOneAndUpdate(
@@ -807,6 +834,7 @@ router.delete('/fingerprints/:employeeId', async (req, res) => {
   try {
     const cleanId = String(req.params.employeeId).trim().toUpperCase();
     await Fingerprint.findOneAndDelete({ employeeId: cleanId });
+    invalidateFingerprintGalleryCache();
     await Employee.findOneAndUpdate(
       { id: cleanId },
       { $set: { has_fingerprint: false }, $pull: { biometric_modes: 'FINGERPRINT' } }
@@ -869,6 +897,7 @@ router.put('/biometric/config', async (req, res) => {
       { $set: { key: 'default', ...allowed } },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
+    invalidateFingerprintGalleryCache();
     res.json(updated);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1093,7 +1122,7 @@ router.post('/fingerprint/capture', async (req, res) => {
 
 router.post('/fingerprint/enroll', async (req, res) => {
   try {
-    const { captureIds = [], employeeId, otherCaptureId } = req.body || {};
+    const { captureIds = [], employeeId, otherCaptureId, skipDuplicateCheck = false } = req.body || {};
     const rawSamples = [];
     for (const id of captureIds) {
       const s = getCaptureSession(id);
@@ -1144,26 +1173,28 @@ router.post('/fingerprint/enroll', async (req, res) => {
       }
     }
 
-    // Check 1:N duplicate across all other registered employees in DB
+    // Check 1:N duplicate across all other registered employees in DB (skipped if Touch 1 bg check already passed)
     const cleanId = employeeId ? String(employeeId).trim().toUpperCase() : undefined;
-    const dupRes = await identifyAgainstStoredRecords(mergedTemplate, {
-      excludeEmployeeId: cleanId,
-      threshold: effThreshold,
-      adapterHint: 'zkteco-live20m',
-    });
-
-    if (dupRes.isMatch && dupRes.matchedRecord) {
-      return res.status(409).json({
-        success: false,
-        duplicate: true,
-        matchedEmployee: {
-          employeeId: dupRes.matchedRecord.employeeId,
-          employeeName: dupRes.matchedRecord.employeeName,
-          dept: dupRes.matchedRecord.dept,
-          score: dupRes.score,
-        },
-        errorMessage: `Duplicate fingerprint matches existing employee ${dupRes.matchedRecord.employeeName || dupRes.matchedRecord.employeeId} (${dupRes.matchedRecord.employeeId}).`,
+    if (!skipDuplicateCheck) {
+      const dupRes = await identifyAgainstStoredRecords(mergedTemplate, {
+        excludeEmployeeId: cleanId,
+        threshold: effThreshold,
+        adapterHint: 'zkteco-live20m',
       });
+
+      if (dupRes.isMatch && dupRes.matchedRecord) {
+        return res.status(409).json({
+          success: false,
+          duplicate: true,
+          matchedEmployee: {
+            employeeId: dupRes.matchedRecord.employeeId,
+            employeeName: dupRes.matchedRecord.employeeName,
+            dept: dupRes.matchedRecord.dept,
+            score: dupRes.score,
+          },
+          errorMessage: `Duplicate fingerprint matches existing employee ${dupRes.matchedRecord.employeeName || dupRes.matchedRecord.employeeId} (${dupRes.matchedRecord.employeeId}).`,
+        });
+      }
     }
 
     const enrolledCaptureId = storeCaptureSession({

@@ -1035,6 +1035,34 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
             quality: bestSample.quality,
             samples: updatedSamples,
           });
+          // On 1st touch: kick off 1:N duplicate check in background so user can continue Touch 2 & 3 without waiting
+          if (updatedSamples.length === 1 && newSample.captureId) {
+            const firstCapId = newSample.captureId;
+            apiClient
+              .identifyFingerprint1ToN(firstCapId)
+              .then((idRes) => {
+                if (
+                  idRes.isMatch &&
+                  idRes.employeeId &&
+                  (!excludeEmpId || String(idRes.employeeId).toUpperCase() !== String(excludeEmpId).toUpperCase())
+                ) {
+                  soundEngine.playWarningBuzzer();
+                  const dMsg = `Already registered to ${idRes.employeeName || idRes.employeeId} (${idRes.employeeId}). Please retouch with a different finger.`;
+                  setErr(dMsg);
+                  showNotification('error', 'Duplicate Fingerprint', dMsg);
+                  setFinger({
+                    fingerName: currentFinger.fingerName,
+                    isoTemplate: '',
+                    bitmapData: '',
+                    quality: 0,
+                    samples: [],
+                  });
+                }
+              })
+              .catch(() => {
+                // Background check failed silently; enroll endpoint will still verify on 3/3
+              });
+          }
           showNotification(
             'info',
             `${cardLabel} (Tap ${nextIndex}/3)`,

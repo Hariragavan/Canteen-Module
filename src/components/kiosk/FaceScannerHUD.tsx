@@ -3,6 +3,7 @@ import * as faceapi from '@vladmandic/face-api';
 import { CameraOff, Check } from 'lucide-react';
 import { ESSLEE_LOGO_BASE64 } from '../../assets/logoBase64';
 import type { Employee } from '../../types';
+import { canteenService } from '../../services/canteenService';
 import {
   loadFaceApiModels,
   startTabletCamera,
@@ -226,7 +227,18 @@ export const FaceScannerHUD = forwardRef<FaceScannerHUDHandle, FaceScannerHUDPro
 
             const fullDetection = await extractFaceDetection(videoEl, true);
             if (fullDetection && fullDetection.descriptor) {
-              const best = findBestMatch(fullDetection.descriptor, knownEmployees, 0.48);
+              let candidates = knownEmployees;
+              const hasDescriptors = candidates.some(
+                (e) =>
+                  (Array.isArray(e.face_descriptor) && e.face_descriptor.length === 128) ||
+                  (Array.isArray(e.embedding) && e.embedding.length === 128)
+              );
+              if (!hasDescriptors) {
+                setStatusMessage('Loading face profiles...');
+                await canteenService.syncEmployeesFull();
+                candidates = canteenService.getEmployees();
+              }
+              const best = findBestMatch(fullDetection.descriptor, candidates, 0.48);
 
               if (best) {
                 setStatusMessage(`✓ Verified: ${best.employee.name} (${best.accuracy}% match)`);

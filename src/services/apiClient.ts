@@ -908,6 +908,7 @@ class ApiClient {
     captureIds: string[];
     employeeId?: string;
     otherCaptureId?: string;
+    skipDuplicateCheck?: boolean;
   }): Promise<{
     success: boolean;
     enrolledCaptureId?: string;
