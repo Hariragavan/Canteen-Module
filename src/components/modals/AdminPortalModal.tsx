@@ -1424,62 +1424,67 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       })
       .catch(() => {});
 
-    if (existingFp) {
-      const f1Samples: FingerSampleState[] = Array.isArray(existingFp.finger1?.samples) && existingFp.finger1.samples.length > 0
-        ? existingFp.finger1.samples.map((s) => ({
+    const applyFpRecord = (fp: typeof existingFp) => {
+      if (!fp) return;
+      const f1Samples: FingerSampleState[] = Array.isArray(fp.finger1?.samples) && fp.finger1.samples.length > 0
+        ? fp.finger1.samples.map((s) => ({
           sampleIndex: s.sampleIndex,
           isoTemplate: s.isoTemplate || '',
           quality: s.quality,
           bitmapData: '',
           label: s.label || '',
         }))
-        : (existingFp.finger1 as any)?.enrolled || existingFp.finger1?.isoTemplate
+        : (fp.finger1 as any)?.enrolled || fp.finger1?.isoTemplate
           ? [{
             sampleIndex: 1,
-            isoTemplate: existingFp.finger1?.isoTemplate || '',
-            quality: existingFp.finger1?.quality || 80,
+            isoTemplate: fp.finger1?.isoTemplate || '',
+            quality: fp.finger1?.quality || 80,
             bitmapData: '',
             label: 'Flat Touch',
           }]
           : [];
 
-      const f2Samples: FingerSampleState[] = Array.isArray(existingFp.finger2?.samples) && existingFp.finger2.samples.length > 0
-        ? existingFp.finger2.samples.map((s) => ({
+      const f2Samples: FingerSampleState[] = Array.isArray(fp.finger2?.samples) && fp.finger2.samples.length > 0
+        ? fp.finger2.samples.map((s) => ({
           sampleIndex: s.sampleIndex,
           isoTemplate: s.isoTemplate || '',
           quality: s.quality,
           bitmapData: '',
           label: s.label || '',
         }))
-        : (existingFp.finger2 as any)?.enrolled || existingFp.finger2?.isoTemplate
+        : (fp.finger2 as any)?.enrolled || fp.finger2?.isoTemplate
           ? [{
             sampleIndex: 1,
-            isoTemplate: existingFp.finger2?.isoTemplate || '',
-            quality: existingFp.finger2?.quality || 80,
+            isoTemplate: fp.finger2?.isoTemplate || '',
+            quality: fp.finger2?.quality || 80,
             bitmapData: '',
             label: 'Flat Touch',
           }]
           : [];
 
-      const f1Persisted = Boolean((existingFp.finger1 as any)?.enrolled || existingFp.finger1?.isoTemplate || f1Samples.length > 0);
-      const f2Persisted = Boolean((existingFp.finger2 as any)?.enrolled || existingFp.finger2?.isoTemplate || f2Samples.length > 0);
+      const f1Persisted = Boolean((fp.finger1 as any)?.enrolled || fp.finger1?.isoTemplate || f1Samples.length > 0);
+      const f2Persisted = Boolean((fp.finger2 as any)?.enrolled || fp.finger2?.isoTemplate || f2Samples.length > 0);
 
       setEditFinger1({
-        fingerName: existingFp.finger1?.fingerName || 'Primary Touch',
-        isoTemplate: existingFp.finger1?.isoTemplate || '',
+        fingerName: fp.finger1?.fingerName || 'Primary Touch',
+        isoTemplate: fp.finger1?.isoTemplate || '',
         isPersistedOnServer: f1Persisted,
         bitmapData: '',
-        quality: existingFp.finger1?.quality || 0,
+        quality: fp.finger1?.quality || 0,
         samples: f1Samples,
       });
       setEditFinger2({
-        fingerName: existingFp.finger2?.fingerName || 'Backup Touch',
-        isoTemplate: existingFp.finger2?.isoTemplate || '',
+        fingerName: fp.finger2?.fingerName || 'Backup Touch',
+        isoTemplate: fp.finger2?.isoTemplate || '',
         isPersistedOnServer: f2Persisted,
         bitmapData: '',
-        quality: existingFp.finger2?.quality || 0,
+        quality: fp.finger2?.quality || 0,
         samples: f2Samples,
       });
+    };
+
+    if (existingFp) {
+      applyFpRecord(existingFp);
     } else {
       setEditFinger1({
         fingerName: 'Primary Touch',
@@ -1495,6 +1500,16 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         quality: 0,
         samples: [],
       });
+      // Lazily fetch fingerprints ONLY when opening Edit (cached after first fetch)
+      canteenService
+        .syncFingerprints()
+        .then(() => {
+          const loadedFp = canteenService.getFingerprints().find(
+            (f) => String(f.employeeId).trim().toUpperCase() === String(emp.id).trim().toUpperCase()
+          );
+          if (loadedFp) applyFpRecord(loadedFp);
+        })
+        .catch(() => {});
     }
   };
 
