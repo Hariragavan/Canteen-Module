@@ -219,7 +219,9 @@ router.get('/orders', async (req, res) => {
     const rawLimit = parseInt(req.query.limit, 10);
     const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 3000) : 500;
     const filter = {};
-    if (req.query.date) {
+    if (req.query.date && req.query.includePrinted === '1') {
+      filter.$or = [{ dateStr: String(req.query.date) }, { status: 'PRINTED' }];
+    } else if (req.query.date) {
       filter.dateStr = String(req.query.date);
     } else if (req.query.from || req.query.to) {
       filter.dateStr = {};

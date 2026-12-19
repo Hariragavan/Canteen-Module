@@ -367,7 +367,8 @@ class CanteenService {
 
   public async syncOrdersToday(): Promise<void> {
     const today = new Date().toISOString().slice(0, 10);
-    const remoteOrders = await apiClient.getOrders(500, { date: today });
+    // Fetch all recent orders (no date filter) so all unclaimed PRINTED slips appear in Counter View
+    const remoteOrders = await apiClient.getOrders(1000);
     if (Array.isArray(remoteOrders)) {
       this.orders = [...remoteOrders].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
       const todayTokens = this.orders.filter((o) => o.dateStr === today).map((o) => o.token);

@@ -337,13 +337,14 @@ class ApiClient {
   // ==========================================================================
   public async getOrders(
     limit = 500,
-    options?: { date?: string; from?: string; to?: string }
+    options?: { date?: string; from?: string; to?: string; includePrinted?: boolean }
   ): Promise<Order[]> {
     try {
       const params = new URLSearchParams({ limit: String(limit) });
       if (options?.date) params.set('date', options.date);
       if (options?.from) params.set('from', options.from);
       if (options?.to) params.set('to', options.to);
+      if (options?.includePrinted) params.set('includePrinted', '1');
       const res = await this.request(`/orders?${params.toString()}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
