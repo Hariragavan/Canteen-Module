@@ -1364,6 +1364,7 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
           id: emp.id,
           name: emp.name,
           dept: emp.dept,
+          unit: emp.unit || 'Unit-1',
           role: emp.role,
           mealEligible: false,
         },
@@ -1388,7 +1389,7 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
           verified: false,
           status: 'ALREADY_COLLECTED',
           message: 'Daily Lunch Limit Reached (Max 5 per day)',
-          employee: { id: emp.id, name: emp.name, dept: emp.dept, role: emp.role },
+          employee: { id: emp.id, name: emp.name, dept: emp.dept, unit: emp.unit || 'Unit-1', role: emp.role },
         });
       }
     } else {
@@ -1400,7 +1401,7 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
           verified: false,
           status: 'ALREADY_COLLECTED',
           message: 'Meal Already Collected',
-          employee: { id: emp.id, name: emp.name, dept: emp.dept, role: emp.role },
+          employee: { id: emp.id, name: emp.name, dept: emp.dept, unit: emp.unit || 'Unit-1', role: emp.role },
         });
       }
     }
@@ -1427,6 +1428,7 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
           userId: emp.id,
           name: emp.name,
           dept: emp.dept,
+          unit: emp.unit || 'Unit-1',
           meal: mealType,
           items,
           rate,
@@ -1451,6 +1453,7 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
         id: emp.id,
         name: emp.name,
         dept: emp.dept,
+        unit: emp.unit || 'Unit-1',
         role: emp.role,
         photo: emp.photo_url || '',
         mealEligible: emp.meal_eligible !== false,

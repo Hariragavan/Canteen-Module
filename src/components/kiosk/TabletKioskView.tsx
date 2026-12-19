@@ -323,6 +323,14 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
       faceHudRef.current?.stopCamera();
     }
     setAuthMode(nextMode);
+    if (nextMode === 'face') {
+      canteenService
+        .syncEmployeesFull()
+        .then(() => {
+          setEmployees([...canteenService.getEmployees()]);
+        })
+        .catch(() => {});
+    }
   }, [authMode]);
 
   const handleHUDError = useCallback((err: string) => {
