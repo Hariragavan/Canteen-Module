@@ -525,16 +525,22 @@ function extractDecryptedGalleryFromRecord(rec) {
     const raw = decryptTemplate(storedTpl);
     if (raw) {
       items.push({ employeeId: rec.employeeId, fingerName, template: raw });
+      return true;
     }
+    return false;
   };
-  pushItem(rec.finger1?.fingerName || 'Primary Touch', rec.finger1?.template || rec.finger1?.isoTemplate);
-  (rec.finger1?.samples || []).forEach((s) =>
-    pushItem(rec.finger1?.fingerName || 'Primary Touch', s.template || s.isoTemplate)
-  );
-  pushItem(rec.finger2?.fingerName || 'Backup Touch', rec.finger2?.template || rec.finger2?.isoTemplate);
-  (rec.finger2?.samples || []).forEach((s) =>
-    pushItem(rec.finger2?.fingerName || 'Backup Touch', s.template || s.isoTemplate)
-  );
+  const hasF1 = pushItem(rec.finger1?.fingerName || 'Primary Touch', rec.finger1?.template || rec.finger1?.isoTemplate);
+  if (!hasF1) {
+    (rec.finger1?.samples || []).forEach((s) =>
+      pushItem(rec.finger1?.fingerName || 'Primary Touch', s.template || s.isoTemplate)
+    );
+  }
+  const hasF2 = pushItem(rec.finger2?.fingerName || 'Backup Touch', rec.finger2?.template || rec.finger2?.isoTemplate);
+  if (!hasF2) {
+    (rec.finger2?.samples || []).forEach((s) =>
+      pushItem(rec.finger2?.fingerName || 'Backup Touch', s.template || s.isoTemplate)
+    );
+  }
   if (items.length === 0 && rec.encrypted_template) {
     pushItem('Primary Touch', rec.encrypted_template);
   }

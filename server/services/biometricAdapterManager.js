@@ -526,7 +526,7 @@ class BiometricAdapterManager {
     if (validTemplates.length === 0) {
       return { isMatch: false, score: 0, errorMessage: 'No valid ZKFinger V10 templates in gallery' };
     }
-    return this.callDotNetBridge('/api/fingerprint/identify', 'POST', { probe, templates: validTemplates, threshold }, 4500);
+    return this.callDotNetBridge('/api/fingerprint/identify', 'POST', { probe, templates: validTemplates, threshold }, 15000);
   }
 
   async cancelBridge() {
