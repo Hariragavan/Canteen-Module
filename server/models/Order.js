@@ -26,6 +26,11 @@ const OrderSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    unit: {
+      type: String,
+      default: 'Unit-1',
+      trim: true,
+    },
     meal: {
       type: String,
       required: true,

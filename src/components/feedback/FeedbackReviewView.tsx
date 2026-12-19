@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import type { MealFeedback, MealSlotName } from '../../types';
 import { canteenService } from '../../services/canteenService';
 import { apiClient } from '../../services/apiClient';
+import { SectionSkeleton } from '../common/SectionSkeleton';
 import {
   Star,
   MessageSquareHeart,
@@ -24,16 +25,30 @@ export const FeedbackReviewView: React.FC = () => {
   const [onlyWithComments, setOnlyWithComments] = useState<boolean>(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
+  const [isLoadingFeedback, setIsLoadingFeedback] = useState<boolean>(true);
+
   const loadFeedbacks = () => {
     setFeedbacks(canteenService.getFeedbacks());
   };
 
   useEffect(() => {
-    loadFeedbacks();
+    let active = true;
+    canteenService
+      .syncFeedbacks()
+      .catch(() => {})
+      .finally(() => {
+        if (active) {
+          loadFeedbacks();
+          setIsLoadingFeedback(false);
+        }
+      });
     const unsub = apiClient.subscribe(() => {
       loadFeedbacks();
     });
-    return () => unsub();
+    return () => {
+      active = false;
+      unsub();
+    };
   }, []);
 
   // Filtered feedbacks
@@ -137,6 +152,10 @@ export const FeedbackReviewView: React.FC = () => {
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
   };
+
+  if (isLoadingFeedback && feedbacks.length === 0) {
+    return <SectionSkeleton label="Loading Feedback..." />;
+  }
 
   return (
     <div className="w-full flex flex-col gap-6 select-none animate-in fade-in duration-200">

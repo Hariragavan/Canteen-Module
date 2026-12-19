@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import type { Order, PersonSpendingRow } from '../../types';
 import { canteenService } from '../../services/canteenService';
 import { apiClient } from '../../services/apiClient';
+import { SectionSkeleton } from '../common/SectionSkeleton';
 import {
   computePersonSpendingRows,
   formatMealAmountWithCount,
@@ -78,17 +79,32 @@ export const KitchenAnalyticsView: React.FC = () => {
     return map;
   }, [orders]);
 
+  const [isLoadingAnalytics, setIsLoadingAnalytics] = useState<boolean>(true);
+
   const refreshData = () => {
     setOrders(canteenService.getOrders());
   };
 
   useEffect(() => {
-    refreshData();
+    let active = true;
+    setIsLoadingAnalytics(true);
+    canteenService
+      .syncOrdersByDateRange(fromDate || undefined, toDate || undefined, 1000)
+      .catch(() => {})
+      .finally(() => {
+        if (active) {
+          refreshData();
+          setIsLoadingAnalytics(false);
+        }
+      });
     const unsub = apiClient.subscribe(() => {
       refreshData();
     });
-    return () => unsub();
-  }, []);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [fromDate, toDate]);
 
   // Filter orders by date range: fromDate to toDate
   const dateOrders = useMemo(() => {
@@ -355,6 +371,10 @@ export const KitchenAnalyticsView: React.FC = () => {
       canteenService.exportPersonSpendingPDF(fromDate, toDate, dateOrders);
     }
   };
+
+  if (isLoadingAnalytics && orders.length === 0) {
+    return <SectionSkeleton label="Loading Kitchen Analysis..." />;
+  }
 
   return (
     <div className="w-full flex flex-col gap-5 select-none">

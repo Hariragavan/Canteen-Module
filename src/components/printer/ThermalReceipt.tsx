@@ -148,7 +148,16 @@ const ThermalSlipContent: React.FC<{
         </div>
 
         <div className="flex items-center justify-between text-[11px] font-bold text-black mt-0.5 leading-tight">
-          <span>ID: {ord.userId} ({(ord as any).unit || 'Unit-1'})</span>
+          <span>
+            ID: {ord.userId} (
+            {ord.unit ||
+              canteenService
+                .getEmployees()
+                .find((e) => String(e.id).trim().toUpperCase() === String(ord.userId).trim().toUpperCase())
+                ?.unit ||
+              'Unit-1'}
+            )
+          </span>
           <span className="font-sans font-bold">{formattedTime} | {formattedDate}</span>
         </div>
       </div>

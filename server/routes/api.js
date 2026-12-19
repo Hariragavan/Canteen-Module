@@ -85,8 +85,33 @@ router.get('/status', async (req, res) => {
 // ============================================================================
 router.get('/employees', async (req, res) => {
   try {
-    const employees = await Employee.find({ is_active: { $ne: false } }).sort({ createdAt: -1 });
+    const isLight = req.query.light === '1' || req.query.light === 'true';
+    const isPhotosOnly = req.query.photos === '1' || req.query.photos === 'true';
+    const projection = isPhotosOnly
+      ? { id: 1, photo_url: 1, biometric_modes: 1 }
+      : isLight
+      ? { photo_url: 0, face_descriptor: 0 }
+      : undefined;
+    const employees = await Employee.find({ is_active: { $ne: false } }, projection)
+      .sort({ createdAt: -1 })
+      .lean();
     res.json(employees);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.get('/employees/:id/biometrics', async (req, res) => {
+  try {
+    const cleanId = String(req.params.id).trim().toUpperCase();
+    const emp = await Employee.findOne(
+      { id: cleanId },
+      { id: 1, photo_url: 1, face_descriptor: 1, has_fingerprint: 1, fingerprint_sensor: 1, biometric_modes: 1 }
+    ).lean();
+    if (!emp) {
+      return res.status(404).json({ error: 'Employee not found.' });
+    }
+    res.json(emp);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -191,8 +216,17 @@ router.delete('/employees/:id', async (req, res) => {
 // ============================================================================
 router.get('/orders', async (req, res) => {
   try {
-    const limit = parseInt(req.query.limit, 10) || 3000;
-    const orders = await Order.find().sort({ timestamp: -1 }).limit(limit);
+    const rawLimit = parseInt(req.query.limit, 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 3000) : 500;
+    const filter = {};
+    if (req.query.date) {
+      filter.dateStr = String(req.query.date);
+    } else if (req.query.from || req.query.to) {
+      filter.dateStr = {};
+      if (req.query.from) filter.dateStr.$gte = String(req.query.from);
+      if (req.query.to) filter.dateStr.$lte = String(req.query.to);
+    }
+    const orders = await Order.find(filter).sort({ timestamp: -1 }).limit(limit).lean();
     res.json(orders);
   } catch (error) {
     res.status(500).json({ error: error.message });

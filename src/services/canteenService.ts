@@ -235,13 +235,17 @@ class CanteenService {
 
       this.isLoaded = true;
 
-      // Subscribe to backend updates
+      // Subscribe to backend updates (debounced light refresh only, no full 7-collection storm)
       apiClient.subscribe(() => {
-        this.syncFromDatabase().catch(() => {});
+        // Subscribers pull only what they need; avoid full multi-collection re-fetch storms
       });
 
-      // Sync immediately once on startup (auto-refresh handled by 5-minute interval)
-      this.syncFromDatabase().catch(() => {});
+      // Fast parallel initial sync of only core kiosk data (no base64 photos / no admin-only collections)
+      Promise.all([
+        this.syncOrdersToday(),
+        this.syncMealSlots(),
+        this.syncEmployeesLight(),
+      ]).catch(() => {});
     } catch (e) {
       console.warn('Failed loading local canteen data:', e);
       this.orders = [];
@@ -296,79 +300,166 @@ class CanteenService {
     }
   }
 
+  private syncPromise: Promise<void> | null = null;
+  private employeesLightPromise: Promise<void> | null = null;
+  private employeesFullPromise: Promise<void> | null = null;
+  private fingerprintsPromise: Promise<void> | null = null;
+  private fingerprintsLoaded = false;
+
+  public async syncEmployeesLight(): Promise<void> {
+    if (this.employeesLightPromise) return this.employeesLightPromise;
+    this.employeesLightPromise = (async () => {
+      try {
+        const remoteEmps = await apiClient.getEmployees(true);
+        if (Array.isArray(remoteEmps) && remoteEmps.length > 0) {
+          this.employees = remoteEmps.filter((e) => !this.isDeletedOrSystemId(e.id));
+          this.saveEmployeesLocal();
+        }
+      } finally {
+        this.employeesLightPromise = null;
+      }
+    })();
+    return this.employeesLightPromise;
+  }
+
+  public async syncEmployeePhotos(): Promise<void> {
+    if (this.employeesFullPromise) return this.employeesFullPromise;
+    this.employeesFullPromise = (async () => {
+      try {
+        const photos = await apiClient.getEmployeePhotos();
+        if (photos.length > 0) {
+          const map = new Map(photos.map((p) => [String(p.id).toUpperCase(), p]));
+          this.employees = this.employees.map((e) => {
+            const match = map.get(String(e.id).toUpperCase());
+            if (!match) return e;
+            return {
+              ...e,
+              photo: match.photo || e.photo,
+              biometricModes:
+                match.biometricModes && match.biometricModes.length > 0
+                  ? match.biometricModes
+                  : e.biometricModes,
+            };
+          });
+        }
+      } finally {
+        this.employeesFullPromise = null;
+      }
+    })();
+    return this.employeesFullPromise;
+  }
+
+  public async syncEmployeesFull(): Promise<void> {
+    if (this.employeesFullPromise) return this.employeesFullPromise;
+    this.employeesFullPromise = (async () => {
+      try {
+        const remoteEmps = await apiClient.getEmployees(false);
+        if (Array.isArray(remoteEmps) && remoteEmps.length > 0) {
+          this.employees = remoteEmps.filter((e) => !this.isDeletedOrSystemId(e.id));
+          this.saveEmployeesLocal();
+        }
+      } finally {
+        this.employeesFullPromise = null;
+      }
+    })();
+    return this.employeesFullPromise;
+  }
+
+  public async syncOrdersToday(): Promise<void> {
+    const today = new Date().toISOString().slice(0, 10);
+    const remoteOrders = await apiClient.getOrders(500, { date: today });
+    if (Array.isArray(remoteOrders)) {
+      this.orders = [...remoteOrders].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      const todayTokens = this.orders.filter((o) => o.dateStr === today).map((o) => o.token);
+      const maxTodayToken = todayTokens.length > 0 ? Math.max(...todayTokens) : 0;
+      this.tokenSeq = maxTodayToken >= 999 ? 1 : maxTodayToken + 1;
+    }
+  }
+
+  public async syncOrdersByDateRange(from?: string, to?: string, limit = 1000): Promise<void> {
+    const remoteOrders = await apiClient.getOrders(limit, { from, to });
+    if (Array.isArray(remoteOrders)) {
+      this.orders = [...remoteOrders].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    }
+  }
+
+  public async syncMealSlots(): Promise<void> {
+    const remoteSlots = await apiClient.getMealSlots();
+    if (Array.isArray(remoteSlots) && remoteSlots.length > 0) {
+      this.applyRemoteMenuSlots(remoteSlots);
+    }
+  }
+
+  public async syncTransports(): Promise<void> {
+    const [remoteUnits, remoteTrans] = await Promise.all([
+      apiClient.getTransportUnits(),
+      apiClient.getFoodTransports(),
+    ]);
+    if (Array.isArray(remoteUnits) && remoteUnits.length > 0) {
+      this.transportUnits = remoteUnits;
+      this.saveTransportUnitsLocal();
+    }
+    if (Array.isArray(remoteTrans)) {
+      this.foodTransports = remoteTrans;
+    }
+  }
+
+  public async syncFeedbacks(): Promise<void> {
+    const remoteFbs = await apiClient.getFeedbacks();
+    if (Array.isArray(remoteFbs)) {
+      this.feedbacks = remoteFbs;
+    }
+  }
+
+  public async syncFingerprints(force = false): Promise<void> {
+    if (!force && this.fingerprintsLoaded) return;
+    if (this.fingerprintsPromise) return this.fingerprintsPromise;
+    this.fingerprintsPromise = (async () => {
+      try {
+        const remoteFps = await apiClient.getFingerprints();
+        if (Array.isArray(remoteFps)) {
+          this.fingerprints = remoteFps;
+          this.fingerprintsLoaded = true;
+          const fpMap = new Map<string, FingerprintRecord>();
+          remoteFps.forEach((fp) => {
+            if (fp.employeeId) fpMap.set(fp.employeeId.toUpperCase(), fp);
+          });
+          this.employees.forEach((emp) => {
+            const matchedFp = fpMap.get(emp.id.toUpperCase());
+            if (matchedFp) {
+              emp.fingerprints = matchedFp;
+              emp.hasFingerprint = true;
+              emp.registrationStatus = 'REGISTERED';
+              emp.fingerprintTemplateReference = emp.fingerprintTemplateReference || matchedFp.id;
+            }
+          });
+        }
+      } finally {
+        this.fingerprintsPromise = null;
+      }
+    })();
+    return this.fingerprintsPromise;
+  }
+
   /**
-   * Synchronize data with MongoDB backend
+   * Synchronize data with MongoDB backend (deduplicated & parallelized)
    */
   public async syncFromDatabase(): Promise<void> {
-    try {
-      // 1. Fetch remote employees
-      const remoteEmps = await apiClient.getEmployees();
-      if (Array.isArray(remoteEmps) && remoteEmps.length > 0) {
-        this.employees = remoteEmps.filter((e) => !this.isDeletedOrSystemId(e.id));
-        this.saveEmployeesLocal();
+    if (this.syncPromise) return this.syncPromise;
+    this.syncPromise = (async () => {
+      try {
+        await Promise.all([
+          this.syncEmployeesLight(),
+          this.syncOrdersToday(),
+          this.syncMealSlots(),
+        ]);
+      } catch (err) {
+        console.warn('syncFromDatabase warning:', err);
+      } finally {
+        this.syncPromise = null;
       }
-
-      // 2. Fetch remote orders (authoritative replace so deleted/reset tokens clear across all devices)
-      const remoteOrders = await apiClient.getOrders();
-      if (Array.isArray(remoteOrders)) {
-        this.orders = [...remoteOrders].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-
-        const today = new Date().toISOString().slice(0, 10);
-        const todayTokens = this.orders.filter((o) => o.dateStr === today).map((o) => o.token);
-        const maxTodayToken = todayTokens.length > 0 ? Math.max(...todayTokens) : 100;
-        this.tokenSeq = maxTodayToken >= 100 ? maxTodayToken + 1 : 101;
-      }
-
-      // 3. Fetch remote meal slots
-      const remoteSlots = await apiClient.getMealSlots();
-      if (Array.isArray(remoteSlots) && remoteSlots.length > 0) {
-        this.applyRemoteMenuSlots(remoteSlots);
-      }
-
-      // 4. Fetch transport units
-      const remoteUnits = await apiClient.getTransportUnits();
-      if (Array.isArray(remoteUnits) && remoteUnits.length > 0) {
-        this.transportUnits = remoteUnits;
-        this.saveTransportUnitsLocal();
-      }
-
-      // 5. Fetch food transports (authoritative replace)
-      const remoteTrans = await apiClient.getFoodTransports();
-      if (Array.isArray(remoteTrans)) {
-        this.foodTransports = remoteTrans;
-      }
-
-      // 6. Fetch feedbacks (authoritative replace)
-      const remoteFbs = await apiClient.getFeedbacks();
-      if (Array.isArray(remoteFbs)) {
-        this.feedbacks = remoteFbs;
-      }
-
-      // 7. Fetch sanitized fingerprint enrollment status (no templates returned) & attach to employees
-      const remoteFps = await apiClient.getFingerprints();
-      if (Array.isArray(remoteFps)) {
-        this.fingerprints = remoteFps;
-        const fpMap = new Map<string, FingerprintRecord>();
-        remoteFps.forEach((fp) => {
-          if (fp.employeeId) fpMap.set(fp.employeeId.toUpperCase(), fp);
-        });
-
-        this.employees.forEach((emp) => {
-          const matchedFp = fpMap.get(emp.id.toUpperCase());
-          if (matchedFp) {
-            emp.fingerprints = matchedFp;
-            emp.hasFingerprint = true;
-            emp.registrationStatus = 'REGISTERED';
-            emp.fingerprintTemplateReference = emp.fingerprintTemplateReference || matchedFp.id;
-          } else {
-            emp.hasFingerprint = false;
-            emp.registrationStatus = emp.registrationStatus || 'PENDING';
-          }
-        });
-      }
-    } catch (err) {
-      console.warn('syncFromDatabase warning:', err);
-    }
+    })();
+    return this.syncPromise;
   }
 
   public getFingerprints(): FingerprintRecord[] {
@@ -611,6 +702,7 @@ class CanteenService {
         userId: employee.id,
         name: employee.name,
         dept: employee.dept,
+        unit: employee.unit || 'Unit-1',
         meal,
         items: items || [],
         rate: resolvedRate,

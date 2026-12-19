@@ -5,6 +5,7 @@ import { soundEngine } from '../../services/soundEngine';
 import { KitchenAnalyticsView } from '../analytics/KitchenAnalyticsView';
 import { FoodTransportView } from '../transport/FoodTransportView';
 import { FeedbackReviewView } from '../feedback/FeedbackReviewView';
+import { SectionSkeleton } from '../common/SectionSkeleton';
 import {
   X,
   Settings,
@@ -1105,13 +1106,21 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
   const loadEmployees = async () => {
     setIsLoadingRoster(true);
     try {
-      await canteenService.syncFromDatabase();
+      // Stage 1: Load lightweight worker roster (names, IDs, units, badges) immediately
+      await canteenService.syncEmployeesLight();
+      setEmployees([...canteenService.getEmployees()]);
     } catch (e) {
       console.warn('Sync error in loadEmployees:', e);
     } finally {
-      setEmployees(canteenService.getEmployees());
       setIsLoadingRoster(false);
     }
+    // Stage 2: Load face thumbnails ONLY (no 128D face descriptors) for much faster loading.
+    canteenService
+      .syncEmployeePhotos()
+      .then(() => {
+        setEmployees([...canteenService.getEmployees()]);
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
@@ -1396,6 +1405,24 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     const existingFp = canteenService.getFingerprints().find(
       (f) => String(f.employeeId).trim().toUpperCase() === String(emp.id).trim().toUpperCase()
     ) || emp.fingerprints;
+
+    // Lazily load heavy photo & face descriptor only when editing this worker
+    apiClient
+      .getEmployeeBiometrics(emp.id)
+      .then((bio) => {
+        if (!bio) return;
+        setEditingEmployee((prev) =>
+          prev && String(prev.id).trim().toUpperCase() === String(emp.id).trim().toUpperCase()
+            ? {
+                ...prev,
+                photo: bio.photo || prev.photo,
+                face_descriptor: bio.face_descriptor || prev.face_descriptor,
+                embedding: bio.face_descriptor || prev.embedding,
+              }
+            : prev
+        );
+      })
+      .catch(() => {});
 
     if (existingFp) {
       const f1Samples: FingerSampleState[] = Array.isArray(existingFp.finger1?.samples) && existingFp.finger1.samples.length > 0
@@ -2091,6 +2118,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                 ) : (
                   filteredEmployees.map((emp) => {
                     const hasFaceBiometric = Boolean(
+                      emp.biometricModes?.includes('FACE') ||
                       (emp.face_descriptor && emp.face_descriptor.length === 128) ||
                       (emp.embedding && emp.embedding.length === 128)
                     );
@@ -2206,6 +2234,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
           {/* ============================================================= */}
           {activeTab === 'menu' && (
             <div className="flex flex-col gap-5 py-1">
+              {adminMealSlots.length === 0 && <SectionSkeleton label="Loading Menu & Timings..." />}
               {/* Header Info */}
               <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-2xl p-4">
                 <div>

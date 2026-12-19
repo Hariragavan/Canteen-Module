@@ -7,6 +7,7 @@ import type {
 } from '../../types';
 import { canteenService } from '../../services/canteenService';
 import { apiClient } from '../../services/apiClient';
+import { SectionSkeleton } from '../common/SectionSkeleton';
 import { soundEngine } from '../../services/soundEngine';
 import {
   exportTransportToCSV,
@@ -167,6 +168,8 @@ export const FoodTransportView: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   // Load Initial Data
+  const [isLoadingTransports, setIsLoadingTransports] = useState<boolean>(true);
+
   const refreshData = () => {
     const loadedUnits = canteenService.getTransportUnits();
     setUnits(loadedUnits);
@@ -177,11 +180,23 @@ export const FoodTransportView: React.FC = () => {
   };
 
   useEffect(() => {
-    refreshData();
+    let active = true;
+    canteenService
+      .syncTransports()
+      .catch(() => {})
+      .finally(() => {
+        if (active) {
+          refreshData();
+          setIsLoadingTransports(false);
+        }
+      });
     const unsub = apiClient.subscribe(() => {
       refreshData();
     });
-    return () => unsub();
+    return () => {
+      active = false;
+      unsub();
+    };
   }, []);
 
   // When meal slot changes, auto-populate menuItemsText from active meal slots or delicious defaults
@@ -496,6 +511,10 @@ export const FoodTransportView: React.FC = () => {
       setToDate(todayStr);
     }
   };
+
+  if (isLoadingTransports && records.length === 0) {
+    return <SectionSkeleton label="Loading Food Transport..." />;
+  }
 
   return (
     <div className="w-full max-w-7xl mx-auto flex flex-col gap-6 select-none animate-in fade-in duration-200 p-2 sm:p-4">

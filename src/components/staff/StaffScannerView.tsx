@@ -75,9 +75,9 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
 
   useEffect(() => {
     let mounted = true;
-    (async () => {
+    const quickRefresh = async () => {
       try {
-        await canteenService.syncFromDatabase();
+        await canteenService.syncOrdersToday();
       } catch (e) {
         console.warn('Counter initial sync warning:', e);
       } finally {
@@ -86,12 +86,24 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
           setIsLoadingOrders(false);
         }
       }
-    })();
+    };
+    // Immediate quick refresh when Counter View is opened
+    quickRefresh();
+
+    // Auto-refresh every 5 minutes ONLY during active hours (8:00 AM - 8:00 PM) and visible tab
+    const activeHoursTimer = window.setInterval(() => {
+      const hour = new Date().getHours();
+      if (document.visibilityState === 'visible' && hour >= 8 && hour < 20) {
+        quickRefresh();
+      }
+    }, 5 * 60 * 1000);
+
     const unsubscribe = apiClient.subscribe(() => {
       loadOrders();
     });
     return () => {
       mounted = false;
+      window.clearInterval(activeHoursTimer);
       unsubscribe();
     };
   }, [loadOrders]);
@@ -950,7 +962,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                                   method: 'PATCH',
                                 });
                                 if (res.ok) {
-                                  await canteenService.syncFromDatabase();
+                                  await canteenService.syncOrdersToday();
                                   loadOrders();
                                   soundEngine.playSelectSound();
                                 }

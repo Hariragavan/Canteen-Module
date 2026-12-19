@@ -136,9 +136,11 @@ class ApiClient {
 
   private startPolling(): void {
     if (typeof window !== 'undefined' && !this.pollInterval) {
-      // Auto-refresh every 5 minutes (300,000 ms) instead of continuous polling
+      // Auto-refresh every 5 minutes only when tab is visible
       this.pollInterval = window.setInterval(() => {
-        this.notifySubscribers();
+        if (document.visibilityState === 'visible') {
+          this.notifySubscribers();
+        }
       }, 5 * 60 * 1000);
     }
   }
@@ -164,9 +166,9 @@ class ApiClient {
   // ==========================================================================
   // EMPLOYEES
   // ==========================================================================
-  public async getEmployees(): Promise<Employee[]> {
+  public async getEmployees(light = false): Promise<Employee[]> {
     try {
-      const res = await this.request('/employees');
+      const res = await this.request(light ? '/employees?light=1' : '/employees');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       return data.map((d: any) => ({
@@ -190,6 +192,46 @@ class ApiClient {
     } catch (e) {
       console.warn('API getEmployees offline, falling back to local state:', e);
       return [];
+    }
+  }
+
+  public async getEmployeePhotos(): Promise<Array<{ id: string; photo: string; biometricModes?: ('FACE' | 'FINGERPRINT')[] }>> {
+    try {
+      const res = await this.request('/employees?photos=1');
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data)
+        ? data.map((d: any) => ({
+            id: d.id,
+            photo: d.photo_url || '',
+            biometricModes: Array.isArray(d.biometric_modes) ? d.biometric_modes : [],
+          }))
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public async getEmployeeBiometrics(id: string): Promise<{
+    photo: string;
+    face_descriptor: number[] | null;
+    hasFingerprint?: boolean;
+    fingerprintSensor?: string;
+    biometricModes?: string[];
+  } | null> {
+    try {
+      const res = await this.request(`/employees/${encodeURIComponent(id.trim().toUpperCase())}/biometrics`);
+      if (!res.ok) return null;
+      const d = await res.json();
+      return {
+        photo: d.photo_url || '',
+        face_descriptor: d.face_descriptor || null,
+        hasFingerprint: Boolean(d.has_fingerprint),
+        fingerprintSensor: d.fingerprint_sensor || '',
+        biometricModes: Array.isArray(d.biometric_modes) ? d.biometric_modes : [],
+      };
+    } catch {
+      return null;
     }
   }
 
@@ -293,9 +335,16 @@ class ApiClient {
   // ==========================================================================
   // ORDERS
   // ==========================================================================
-  public async getOrders(limit = 3000): Promise<Order[]> {
+  public async getOrders(
+    limit = 500,
+    options?: { date?: string; from?: string; to?: string }
+  ): Promise<Order[]> {
     try {
-      const res = await this.request(`/orders?limit=${limit}`);
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (options?.date) params.set('date', options.date);
+      if (options?.from) params.set('from', options.from);
+      if (options?.to) params.set('to', options.to);
+      const res = await this.request(`/orders?${params.toString()}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       return data.map((o: any) => ({
@@ -305,6 +354,7 @@ class ApiClient {
         userId: o.userId,
         name: o.name,
         dept: o.dept,
+        unit: o.unit || 'Unit-1',
         meal: o.meal,
         items: o.items || [],
         rate: o.rate ?? 40,
@@ -339,6 +389,7 @@ class ApiClient {
         userId: o.userId,
         name: o.name,
         dept: o.dept,
+        unit: o.unit || 'Unit-1',
         meal: o.meal,
         items: o.items || [],
         rate: o.rate ?? 40,
