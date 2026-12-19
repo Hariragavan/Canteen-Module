@@ -87,7 +87,10 @@ router.get('/employees', async (req, res) => {
   try {
     const isLight = req.query.light === '1' || req.query.light === 'true';
     const isPhotosOnly = req.query.photos === '1' || req.query.photos === 'true';
-    const projection = isPhotosOnly
+    const isDescriptorsOnly = req.query.descriptors === '1' || req.query.descriptors === 'true';
+    const projection = isDescriptorsOnly
+      ? { photo_url: 0 }
+      : isPhotosOnly
       ? { id: 1, photo_url: 1, biometric_modes: 1 }
       : isLight
       ? { photo_url: 0, face_descriptor: 0 }
@@ -644,9 +647,21 @@ async function identifyAgainstStoredRecords(probeRaw, { excludeEmployeeId, thres
   };
 }
 
+const FP_LIST_PROJECTION = {
+  encrypted_template: 0,
+  'finger1.template': 0,
+  'finger1.isoTemplate': 0,
+  'finger1.samples.template': 0,
+  'finger1.samples.isoTemplate': 0,
+  'finger2.template': 0,
+  'finger2.isoTemplate': 0,
+  'finger2.samples.template': 0,
+  'finger2.samples.isoTemplate': 0,
+};
+
 router.get('/fingerprints', async (req, res) => {
   try {
-    const list = await Fingerprint.find({ isActive: true }).lean();
+    const list = await Fingerprint.find({ isActive: true }, FP_LIST_PROJECTION).lean();
     res.json(list.map(sanitizeFingerprintForClient));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -656,7 +671,7 @@ router.get('/fingerprints', async (req, res) => {
 router.get('/fingerprints/:employeeId', async (req, res) => {
   try {
     const cleanId = String(req.params.employeeId).trim().toUpperCase();
-    const fp = await Fingerprint.findOne({ employeeId: cleanId, isActive: true }).lean();
+    const fp = await Fingerprint.findOne({ employeeId: cleanId, isActive: true }, FP_LIST_PROJECTION).lean();
     if (!fp) {
       return res.status(404).json({ error: 'Fingerprint not found for employee' });
     }

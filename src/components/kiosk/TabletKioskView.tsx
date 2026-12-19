@@ -325,7 +325,7 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
     setAuthMode(nextMode);
     if (nextMode === 'face') {
       canteenService
-        .syncEmployeesFull()
+        .syncEmployeeDescriptors()
         .then(() => {
           setEmployees([...canteenService.getEmployees()]);
         })

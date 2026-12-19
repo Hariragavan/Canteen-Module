@@ -304,6 +304,7 @@ class CanteenService {
   private employeesLightPromise: Promise<void> | null = null;
   private employeesFullPromise: Promise<void> | null = null;
   private employeesPhotosPromise: Promise<void> | null = null;
+  private employeesDescriptorsPromise: Promise<void> | null = null;
   private fingerprintsPromise: Promise<void> | null = null;
   private fingerprintsLoaded = false;
 
@@ -348,6 +349,31 @@ class CanteenService {
       }
     })();
     return this.employeesPhotosPromise;
+  }
+
+  public async syncEmployeeDescriptors(): Promise<void> {
+    if (this.employeesDescriptorsPromise) return this.employeesDescriptorsPromise;
+    this.employeesDescriptorsPromise = (async () => {
+      try {
+        const remoteEmps = await apiClient.getEmployees(false, true);
+        if (Array.isArray(remoteEmps) && remoteEmps.length > 0) {
+          const map = new Map(remoteEmps.map((e) => [String(e.id).toUpperCase(), e]));
+          this.employees = remoteEmps
+            .filter((e) => !this.isDeletedOrSystemId(e.id))
+            .map((e) => {
+              const prev = this.employees.find((p) => String(p.id).toUpperCase() === String(e.id).toUpperCase());
+              return {
+                ...e,
+                photo: prev?.photo || e.photo || '',
+              };
+            });
+          void map;
+        }
+      } finally {
+        this.employeesDescriptorsPromise = null;
+      }
+    })();
+    return this.employeesDescriptorsPromise;
   }
 
   public async syncEmployeesFull(): Promise<void> {

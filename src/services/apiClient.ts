@@ -166,9 +166,10 @@ class ApiClient {
   // ==========================================================================
   // EMPLOYEES
   // ==========================================================================
-  public async getEmployees(light = false): Promise<Employee[]> {
+  public async getEmployees(light = false, descriptorsOnly = false): Promise<Employee[]> {
     try {
-      const res = await this.request(light ? '/employees?light=1' : '/employees');
+      const qs = descriptorsOnly ? '/employees?descriptors=1' : light ? '/employees?light=1' : '/employees';
+      const res = await this.request(qs);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       return data.map((d: any) => ({

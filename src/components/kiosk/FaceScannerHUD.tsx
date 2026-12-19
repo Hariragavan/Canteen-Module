@@ -235,7 +235,7 @@ export const FaceScannerHUD = forwardRef<FaceScannerHUDHandle, FaceScannerHUDPro
               );
               if (!hasDescriptors) {
                 setStatusMessage('Loading face profiles...');
-                await canteenService.syncEmployeesFull();
+                await canteenService.syncEmployeeDescriptors();
                 candidates = canteenService.getEmployees();
               }
               const best = findBestMatch(fullDetection.descriptor, candidates, 0.48);
