@@ -612,6 +612,17 @@ async function identifyAgainstStoredRecords(probeRaw, { excludeEmployeeId, thres
         };
       }
     }
+    // Trust definitive bridge 1:N result (bridge already ran DBIdentify + DBMatch across the full gallery).
+    // Skipping the fallback loop eliminates the 40-45s sequential HTTP /verify storm.
+    if (bridgeIdRes && typeof bridgeIdRes.isMatch === 'boolean') {
+      return {
+        isMatch: false,
+        score: bridgeIdRes.score || 0,
+        engine: bridgeIdRes.engine || 'zkfp2.DBIdentify',
+        matchedRecord: null,
+        matchedFinger: null,
+      };
+    }
   }
 
   // General multi-adapter per-candidate matcher fallback
@@ -863,10 +874,21 @@ router.delete('/fingerprints/:employeeId', async (req, res) => {
 // ============================================================================
 // 7. UNIVERSAL BIOMETRIC SENSOR ENDPOINTS (ZKTeco Live20M / RD / Client)
 // ============================================================================
+let cachedBiometricCfg = null;
+let cachedBiometricCfgAt = 0;
+
 async function getActiveBiometricConfig() {
+  const now = Date.now();
+  if (cachedBiometricCfg && now - cachedBiometricCfgAt < 5 * 60 * 1000) {
+    return cachedBiometricCfg;
+  }
   try {
     const doc = await BiometricConfig.findOne({ key: 'default' }).lean();
-    if (doc) return doc;
+    if (doc) {
+      cachedBiometricCfg = doc;
+      cachedBiometricCfgAt = now;
+      return doc;
+    }
   } catch {
     // ignore if offline
   }
@@ -1344,9 +1366,11 @@ router.post('/fingerprint/identify', async (req, res) => {
 });
 
 router.post('/fingerprint/scan-meal', async (req, res) => {
+  const t0 = Date.now();
   try {
     const { mealType = 'Lunch', captureId, autoCreateOrder = false, qty = 1, rate = 40, items = [] } = req.body || {};
     const cfg = await getActiveBiometricConfig();
+    const tCfg = Date.now();
 
     let probeRaw = captureId ? getCaptureSession(captureId)?.template : '';
     let captureQuality = 0;
@@ -1381,6 +1405,8 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
       threshold: Number(cfg.matchThreshold || 55),
       adapterHint: cfg.preferredAdapter || 'auto',
     });
+    const tId = Date.now();
+    console.log(`[scan-meal] cfg=${tCfg - t0}ms identify=${tId - tCfg}ms match=${idRes.isMatch} engine=${idRes.engine}`);
 
     if (!idRes.isMatch || !idRes.matchedRecord) {
       return res.json({
@@ -1392,7 +1418,21 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
     }
 
     const empId = idRes.matchedRecord.employeeId;
-    const emp = await Employee.findOne({ id: empId, is_active: { $ne: false } }).lean();
+    const today = new Date().toISOString().slice(0, 10);
+    const mealLower = String(mealType).toLowerCase();
+
+    // Run Employee lookup (no heavy photo/face_descriptor) and today's Orders lookup in parallel
+    const [emp, todaysOrders] = await Promise.all([
+      Employee.findOne(
+        { id: empId, is_active: { $ne: false } },
+        { face_descriptor: 0, photo_url: 0 }
+      ).lean(),
+      Order.find(
+        { userId: empId, dateStr: today, status: { $ne: 'CANCELLED' } },
+        { meal: 1, qty: 1 }
+      ).lean(),
+    ]);
+
     if (!emp) {
       return res.json({
         verified: false,
@@ -1416,15 +1456,6 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
         },
       });
     }
-
-    // Check duplicate / already collected meal for today
-    const today = new Date().toISOString().slice(0, 10);
-    const mealLower = String(mealType).toLowerCase();
-    const todaysOrders = await Order.find({
-      userId: emp.id,
-      dateStr: today,
-      status: { $ne: 'CANCELLED' },
-    }).lean();
 
     if (mealLower === 'lunch') {
       const lunchTaken = todaysOrders
