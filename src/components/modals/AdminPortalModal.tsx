@@ -901,6 +901,9 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     }
   }, [isOpen, isRegisteringNew, editingEmployee?.id]);
 
+  // Track whether Touch-1 background 1:N duplicate check already passed per card
+  const bgDupPassedRef = useRef<Record<string, boolean>>({});
+
   // Shared single finger capture & validation pipeline for both Registration & Edit
   const executeFingerScan = async ({
     currentFinger,
@@ -930,19 +933,22 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         return;
       }
 
-      // Check real Live20M bridge connection before scanning
-      let status = await apiClient.getFingerprintStatus();
-      if (!status.connected && status.sensorCount > 0) {
-        status = await apiClient.connectFingerprintScanner(0);
-      }
-      setHwStatus(status);
-      if (!status.connected) {
-        setHwPhase('disconnected');
-        soundEngine.playWarningBuzzer();
-        const dMsg = status.errorMessage || 'Sensor Disconnected. Connect the fingerprint sensor first.';
-        setErr(dMsg);
-        showNotification('error', 'Sensor Disconnected', dMsg);
-        return;
+      // Check real Live20M bridge connection on the 1st touch (skip redundant status checks on touches 2 & 3)
+      let status = hwStatus;
+      if (currentSamples.length === 0 || !status.connected) {
+        status = await apiClient.getFingerprintStatus();
+        if (!status.connected && status.sensorCount > 0) {
+          status = await apiClient.connectFingerprintScanner(0);
+        }
+        setHwStatus(status);
+        if (!status.connected) {
+          setHwPhase('disconnected');
+          soundEngine.playWarningBuzzer();
+          const dMsg = status.errorMessage || 'Sensor Disconnected. Connect the fingerprint sensor first.';
+          setErr(dMsg);
+          showNotification('error', 'Sensor Disconnected', dMsg);
+          return;
+        }
       }
 
       const res = await apiClient.captureFingerprintSample(5000, 55);
@@ -991,12 +997,15 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         const bestSample = sortedBest[0];
         const bestTwoSamples = sortedBest.slice(0, 2);
 
-        // On 3/3 samples: take top 2 best touches, execute SDK DBMerge + backend 1:N duplicate identification
+        // On 3/3 samples: take top 2 best touches, execute SDK DBMerge (skip 1:N duplicate check if Touch-1 bg check already passed)
         if (updatedSamples.length >= 3) {
+          const alreadyChecked = Boolean(bgDupPassedRef.current[cardLabel]);
+          bgDupPassedRef.current[cardLabel] = false;
           const enrollRes = await apiClient.enrollFingerprintSamples({
             captureIds: bestTwoSamples.map((s) => s.captureId || s.isoTemplate).filter(Boolean),
             employeeId: excludeEmpId,
             otherCaptureId: otherFinger.enrolledCaptureId || (otherFinger.isoTemplate.startsWith('cap_') ? otherFinger.isoTemplate : undefined),
+            skipDuplicateCheck: alreadyChecked,
           });
 
           if (!enrollRes.success || !enrollRes.enrolledCaptureId) {
@@ -1038,6 +1047,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
           // On 1st touch: kick off 1:N duplicate check in background so user can continue Touch 2 & 3 without waiting
           if (updatedSamples.length === 1 && newSample.captureId) {
             const firstCapId = newSample.captureId;
+            bgDupPassedRef.current[cardLabel] = false;
             apiClient
               .identifyFingerprint1ToN(firstCapId)
               .then((idRes) => {
@@ -1046,6 +1056,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                   idRes.employeeId &&
                   (!excludeEmpId || String(idRes.employeeId).toUpperCase() !== String(excludeEmpId).toUpperCase())
                 ) {
+                  bgDupPassedRef.current[cardLabel] = false;
                   soundEngine.playWarningBuzzer();
                   const dMsg = `Already registered to ${idRes.employeeName || idRes.employeeId} (${idRes.employeeId}). Please retouch with a different finger.`;
                   setErr(dMsg);
@@ -1057,10 +1068,12 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                     quality: 0,
                     samples: [],
                   });
+                } else {
+                  bgDupPassedRef.current[cardLabel] = true;
                 }
               })
               .catch(() => {
-                // Background check failed silently; enroll endpoint will still verify on 3/3
+                bgDupPassedRef.current[cardLabel] = false;
               });
           }
           showNotification(

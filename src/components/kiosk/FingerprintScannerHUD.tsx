@@ -123,19 +123,20 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
     }
 
     try {
-      const st = await apiClient.getFingerprintStatus();
-      if (!isMountedRef.current) return;
-      setHwStatus(st);
+      // Only check hardware status explicitly on manual tap (auto-loop already knows it's connected)
+      if (!isAutoLoop) {
+        const st = await apiClient.getFingerprintStatus();
+        if (!isMountedRef.current) return;
+        setHwStatus(st);
 
-      if (!st.connected || !st.sdkInitialized) {
-        setScanState('DISCONNECTED');
-        setStatusMessage('Sensor Disconnected');
-        setDetailError('');
-        if (!isAutoLoop) {
+        if (!st.connected || !st.sdkInitialized) {
+          setScanState('DISCONNECTED');
+          setStatusMessage('Sensor Disconnected');
+          setDetailError('');
           soundEngine.playWarningBuzzer();
           if (onErrorRef.current) onErrorRef.current('Sensor Disconnected');
+          return;
         }
-        return;
       }
 
       const cap = await apiClient.captureFingerprintSample(isAutoLoop ? 6000 : 10000, 45);
@@ -286,7 +287,7 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
           if (isMountedRef.current) {
             onUserIdentifiedRef.current(fullEmp, 'Fingerprint');
           }
-        }, 450);
+        }, 200);
       }
     } finally {
       isBusyRef.current = false;
@@ -295,17 +296,11 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
 
   useEffect(() => {
     isMountedRef.current = true;
+    // Check hardware status ONCE when page opens/refreshes (no repeated polling)
     checkHardwareStatus(true);
-
-    const poll = setInterval(() => {
-      if (!isBusyRef.current && isMountedRef.current) {
-        checkHardwareStatus(false);
-      }
-    }, 6000);
 
     return () => {
       isMountedRef.current = false;
-      clearInterval(poll);
       apiClient.cancelFingerprintCapture();
     };
   }, [checkHardwareStatus]);
@@ -320,7 +315,7 @@ export const FingerprintScannerHUD: React.FC<FingerprintScannerHUDProps> = ({
         if (!isBusyRef.current && scanState === 'CONNECTED') {
           await runLiveScan(true);
         }
-        await new Promise((r) => setTimeout(r, 300));
+        await new Promise((r) => setTimeout(r, 900));
       }
     };
 
