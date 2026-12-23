@@ -4,7 +4,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { connectDB } from './config/db.js';
-import apiRoutes from './routes/api.js';
+import apiRoutes, { warmFingerprintGalleryCache } from './routes/api.js';
 
 dotenv.config();
 
@@ -14,8 +14,12 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Connect to MongoDB
-connectDB();
+// Connect to MongoDB & pre-warm the lightweight fingerprint gallery cache (no blocking on first scan)
+connectDB().then(() => {
+  if (!process.env.VERCEL) {
+    warmFingerprintGalleryCache().catch(() => {});
+  }
+});
 
 // Disable ETag completely to prevent 304 Not Modified responses and guarantee fresh 200 OK data
 app.disable('etag');

@@ -901,8 +901,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     }
   }, [isOpen, isRegisteringNew, editingEmployee?.id]);
 
-  // Track whether Touch-1 background 1:N duplicate check already passed per card
-  const bgDupPassedRef = useRef<Record<string, boolean>>({});
+  // Track Touch-1 background 1:N duplicate check promise per card so Touch 3 awaits it instead of running a duplicate scan
+  const bgDupPromiseRef = useRef<Record<string, Promise<'ok' | 'duplicate' | 'error'> | null>>({});
 
   // Shared single finger capture & validation pipeline for both Registration & Edit
   const executeFingerScan = async ({
@@ -997,15 +997,24 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         const bestSample = sortedBest[0];
         const bestTwoSamples = sortedBest.slice(0, 2);
 
-        // On 3/3 samples: take top 2 best touches, execute SDK DBMerge (skip 1:N duplicate check if Touch-1 bg check already passed)
+        // On 3/3 samples: await Touch-1 bg duplicate check if still running, then merge without a redundant 2nd 1:N scan
         if (updatedSamples.length >= 3) {
-          const alreadyChecked = Boolean(bgDupPassedRef.current[cardLabel]);
-          bgDupPassedRef.current[cardLabel] = false;
+          let bgStatus: 'ok' | 'duplicate' | 'error' = 'error';
+          const pendingPromise = bgDupPromiseRef.current[cardLabel];
+          if (pendingPromise) {
+            bgStatus = await pendingPromise;
+          }
+          bgDupPromiseRef.current[cardLabel] = null;
+
+          if (bgStatus === 'duplicate') {
+            return;
+          }
+
           const enrollRes = await apiClient.enrollFingerprintSamples({
             captureIds: bestTwoSamples.map((s) => s.captureId || s.isoTemplate).filter(Boolean),
             employeeId: excludeEmpId,
             otherCaptureId: otherFinger.enrolledCaptureId || (otherFinger.isoTemplate.startsWith('cap_') ? otherFinger.isoTemplate : undefined),
-            skipDuplicateCheck: alreadyChecked,
+            skipDuplicateCheck: bgStatus === 'ok',
           });
 
           if (!enrollRes.success || !enrollRes.enrolledCaptureId) {
@@ -1047,16 +1056,14 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
           // On 1st touch: kick off 1:N duplicate check in background so user can continue Touch 2 & 3 without waiting
           if (updatedSamples.length === 1 && newSample.captureId) {
             const firstCapId = newSample.captureId;
-            bgDupPassedRef.current[cardLabel] = false;
-            apiClient
+            bgDupPromiseRef.current[cardLabel] = apiClient
               .identifyFingerprint1ToN(firstCapId)
-              .then((idRes) => {
+              .then((idRes): 'ok' | 'duplicate' | 'error' => {
                 if (
                   idRes.isMatch &&
                   idRes.employeeId &&
                   (!excludeEmpId || String(idRes.employeeId).toUpperCase() !== String(excludeEmpId).toUpperCase())
                 ) {
-                  bgDupPassedRef.current[cardLabel] = false;
                   soundEngine.playWarningBuzzer();
                   const dMsg = `Already registered to ${idRes.employeeName || idRes.employeeId} (${idRes.employeeId}). Please retouch with a different finger.`;
                   setErr(dMsg);
@@ -1068,13 +1075,12 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                     quality: 0,
                     samples: [],
                   });
-                } else {
-                  bgDupPassedRef.current[cardLabel] = true;
+                  return 'duplicate';
                 }
+                const isNoMatch = !idRes.errorMessage || /not recognized/i.test(idRes.errorMessage);
+                return isNoMatch ? 'ok' : 'error';
               })
-              .catch(() => {
-                bgDupPassedRef.current[cardLabel] = false;
-              });
+              .catch((): 'error' => 'error');
           }
           showNotification(
             'info',
