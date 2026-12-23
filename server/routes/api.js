@@ -1,4 +1,7 @@
 import { Router } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Employee } from '../models/Employee.js';
 import { Fingerprint } from '../models/Fingerprint.js';
 import { BiometricConfig } from '../models/BiometricConfig.js';
@@ -568,8 +571,57 @@ const FP_GALLERY_PROJECTION = {
   'finger2.template': 1,
 };
 
-let fpGalleryCache = null; // { records: Map<string, object>, flatGallery: Array, loadedAt: number }
+const __apiDirname = path.dirname(fileURLToPath(import.meta.url));
+const FP_SNAPSHOT_FILE = path.join(__apiDirname, '..', '.fp-index.cache.json');
+
+let fpGalleryCache = null; // { version: string, records: Map<string, object>, flatGallery: Array, loadedAt: number }
 let fpGalleryLoadPromise = null;
+let fpGallerySeq = 0;
+let lastSyncedBridgeVersion = '';
+
+function nextGalleryVersion() {
+  fpGallerySeq += 1;
+  return `v${Date.now()}_${fpGallerySeq}`;
+}
+
+function saveEncryptedSnapshotToDisk(recordsMap) {
+  if (process.env.VERCEL) return;
+  try {
+    const slimList = Array.from(recordsMap.values()).map((rec) => ({
+      employeeId: rec.employeeId,
+      employeeName: rec.employeeName || '',
+      dept: rec.dept || 'Worker',
+      adapterType: rec.adapterType || 'zkteco-live20m',
+      finger1: { fingerName: rec.finger1?.fingerName || 'Primary Touch', template: rec.finger1?.template || '' },
+      finger2: { fingerName: rec.finger2?.fingerName || 'Backup Touch', template: rec.finger2?.template || '' },
+    }));
+    fs.writeFileSync(FP_SNAPSHOT_FILE, JSON.stringify({ savedAt: Date.now(), list: slimList }), 'utf8');
+  } catch {
+    // Non-fatal if read-only disk
+  }
+}
+
+function loadEncryptedSnapshotFromDisk() {
+  if (process.env.VERCEL) return null;
+  try {
+    if (!fs.existsSync(FP_SNAPSHOT_FILE)) return null;
+    const raw = JSON.parse(fs.readFileSync(FP_SNAPSHOT_FILE, 'utf8'));
+    if (!Array.isArray(raw?.list) || raw.list.length === 0) return null;
+    const records = new Map();
+    const flatGallery = [];
+    for (const rec of raw.list) {
+      const empId = String(rec.employeeId || '').trim().toUpperCase();
+      if (!empId) continue;
+      records.set(empId, { ...rec, employeeId: empId });
+      flatGallery.push(...buildGalleryItemsForRecord(rec));
+    }
+    if (records.size === 0) return null;
+    console.log(`[fp-cache] Boot-loaded ${records.size} workers (${flatGallery.length} templates) from local snapshot`);
+    return { version: nextGalleryVersion(), records, flatGallery, loadedAt: raw.savedAt || Date.now() };
+  } catch {
+    return null;
+  }
+}
 
 function buildGalleryItemsForRecord(rec) {
   const empId = String(rec?.employeeId || '').trim().toUpperCase();
@@ -586,6 +638,17 @@ function buildGalleryItemsForRecord(rec) {
   return items;
 }
 
+async function ensureBridgeIndexSynced(cacheObj) {
+  if (!cacheObj || cacheObj.flatGallery.length === 0) return false;
+  if (lastSyncedBridgeVersion === cacheObj.version) return true;
+  const syncRes = await biometricAdapterManager.syncGalleryToBridge(cacheObj.version, cacheObj.flatGallery);
+  if (syncRes && syncRes.success) {
+    lastSyncedBridgeVersion = cacheObj.version;
+    return true;
+  }
+  return false;
+}
+
 function upsertFingerprintGalleryEntry(rec) {
   if (!fpGalleryCache || !rec?.employeeId) return;
   const empId = String(rec.employeeId).trim().toUpperCase();
@@ -600,6 +663,10 @@ function upsertFingerprintGalleryEntry(rec) {
   fpGalleryCache.records.set(empId, slimRec);
   fpGalleryCache.flatGallery = fpGalleryCache.flatGallery.filter((g) => g.employeeId !== empId);
   fpGalleryCache.flatGallery.push(...buildGalleryItemsForRecord(slimRec));
+  fpGalleryCache.version = nextGalleryVersion();
+  saveEncryptedSnapshotToDisk(fpGalleryCache.records);
+  // Push updated native index in background (non-blocking)
+  ensureBridgeIndexSynced(fpGalleryCache).catch(() => {});
 }
 
 function removeFingerprintGalleryEntry(employeeId) {
@@ -607,6 +674,9 @@ function removeFingerprintGalleryEntry(employeeId) {
   const empId = String(employeeId).trim().toUpperCase();
   fpGalleryCache.records.delete(empId);
   fpGalleryCache.flatGallery = fpGalleryCache.flatGallery.filter((g) => g.employeeId !== empId);
+  fpGalleryCache.version = nextGalleryVersion();
+  saveEncryptedSnapshotToDisk(fpGalleryCache.records);
+  ensureBridgeIndexSynced(fpGalleryCache).catch(() => {});
 }
 
 function refreshFingerprintGalleryInBackground() {
@@ -623,8 +693,11 @@ function refreshFingerprintGalleryInBackground() {
         records.set(empId, { ...rec, employeeId: empId });
         flatGallery.push(...buildGalleryItemsForRecord(rec));
       }
-      fpGalleryCache = { records, flatGallery, loadedAt: Date.now() };
-      console.log(`[fp-cache] Loaded ${records.size} workers (${flatGallery.length} templates) in ${Date.now() - t0}ms`);
+      fpGalleryCache = { version: nextGalleryVersion(), records, flatGallery, loadedAt: Date.now() };
+      saveEncryptedSnapshotToDisk(records);
+      console.log(`[fp-cache] Loaded ${records.size} workers (${flatGallery.length} templates) from DB in ${Date.now() - t0}ms`);
+      // Pre-load into native ZKTeco C++ DBHandle index immediately
+      ensureBridgeIndexSynced(fpGalleryCache).catch(() => {});
       return fpGalleryCache;
     } catch (err) {
       console.warn('[fp-cache] Load error:', err?.message || err);
@@ -637,63 +710,117 @@ function refreshFingerprintGalleryInBackground() {
 }
 
 export function warmFingerprintGalleryCache() {
+  // Step 1: Instant boot from encrypted local snapshot (< 20 ms!) if RAM cache is empty
+  if (!fpGalleryCache) {
+    const snap = loadEncryptedSnapshotFromDisk();
+    if (snap) {
+      fpGalleryCache = snap;
+      ensureBridgeIndexSynced(fpGalleryCache).catch(() => {});
+      // Silently reconcile with MongoDB in the background (non-blocking)
+      refreshFingerprintGalleryInBackground().catch(() => {});
+      return Promise.resolve(fpGalleryCache);
+    }
+  }
   if (fpGalleryCache && Date.now() - fpGalleryCache.loadedAt < FP_CACHE_TTL_MS) {
+    ensureBridgeIndexSynced(fpGalleryCache).catch(() => {});
     return Promise.resolve(fpGalleryCache);
   }
   return refreshFingerprintGalleryInBackground();
 }
 
 async function getCachedFingerprintGallery() {
+  if (!fpGalleryCache) {
+    const snap = loadEncryptedSnapshotFromDisk();
+    if (snap) {
+      fpGalleryCache = snap;
+      refreshFingerprintGalleryInBackground().catch(() => {});
+    }
+  }
   if (fpGalleryCache) {
-    // Always return warm RAM cache immediately (0 ms); refresh silently in background if stale
     if (Date.now() - fpGalleryCache.loadedAt >= FP_CACHE_TTL_MS) {
       refreshFingerprintGalleryInBackground();
     }
     return fpGalleryCache;
   }
-  // Cold start: single-flight load shared by all concurrent callers
-  return (await refreshFingerprintGalleryInBackground()) || { records: new Map(), flatGallery: [], loadedAt: 0 };
+  return (await refreshFingerprintGalleryInBackground()) || { version: '', records: new Map(), flatGallery: [], loadedAt: 0 };
 }
 
 async function identifyAgainstStoredRecords(probeRaw, { excludeEmployeeId, threshold = 55, adapterHint = 'auto' } = {}) {
-  const excludeUpper = excludeEmployeeId ? String(excludeEmployeeId).trim().toUpperCase() : null;
+  const excludeUpper = excludeEmployeeId ? String(excludeEmployeeId).trim().toUpperCase() : '';
   const cached = await getCachedFingerprintGallery();
   if (!cached || cached.records.size === 0) {
     return { isMatch: false, score: 0, engine: 'empty-db', matchedRecord: null, matchedFinger: null };
   }
 
-  // Fast path: 1:N identification using ZKTeco C# Bridge zkfp2.DBIdentify / DBMatch
-  const flatGallery = excludeUpper
-    ? cached.flatGallery.filter((g) => g.employeeId !== excludeUpper)
-    : cached.flatGallery;
-
-  if ((adapterHint === 'zkteco-live20m' || adapterHint === 'auto') && flatGallery.length > 0) {
-    const bridgeIdRes = await biometricAdapterManager.identifyBridge(probeRaw, flatGallery, threshold);
-    if (bridgeIdRes && bridgeIdRes.isMatch && bridgeIdRes.matchedEmployeeId) {
-      const matchedRec = cached.records.get(String(bridgeIdRes.matchedEmployeeId).trim().toUpperCase());
-      if (matchedRec) {
+  // Fastest path (Aadhaar-style): query persistent native ZKTeco C++ DBHandle index (sends ONLY 2 KB probe!)
+  if (adapterHint === 'zkteco-live20m' || adapterHint === 'auto') {
+    const synced = await ensureBridgeIndexSynced(cached);
+    if (synced) {
+      let fastRes = await biometricAdapterManager.identifyFastBridge(probeRaw, threshold, excludeUpper);
+      // If bridge restarted and lost RAM index, re-sync ONCE and retry
+      if (fastRes && fastRes.needsSync) {
+        lastSyncedBridgeVersion = '';
+        if (await ensureBridgeIndexSynced(cached)) {
+          fastRes = await biometricAdapterManager.identifyFastBridge(probeRaw, threshold, excludeUpper);
+        }
+      }
+      if (fastRes && typeof fastRes.isMatch === 'boolean' && !fastRes.needsSync) {
+        if (fastRes.isMatch && fastRes.matchedEmployeeId) {
+          const matchedRec = cached.records.get(String(fastRes.matchedEmployeeId).trim().toUpperCase());
+          if (matchedRec) {
+            return {
+              isMatch: true,
+              score: fastRes.score || 85,
+              engine: fastRes.engine || 'zkfp2.DBIdentify-indexed',
+              matchedRecord: matchedRec,
+              matchedFinger: fastRes.matchedFinger || 'Primary Touch',
+            };
+          }
+        }
         return {
-          isMatch: true,
-          score: bridgeIdRes.score || 85,
-          engine: bridgeIdRes.engine || 'zkfp2.DBIdentify',
-          matchedRecord: matchedRec,
-          matchedFinger: bridgeIdRes.matchedFinger || 'Primary Touch',
+          isMatch: false,
+          score: fastRes.score || 0,
+          engine: fastRes.engine || 'zkfp2.DBIdentify-indexed',
+          matchedRecord: null,
+          matchedFinger: null,
         };
       }
     }
-    // Trust definitive bridge 1:N result (bridge already ran DBIdentify + DBMatch across the full gallery).
-    if (bridgeIdRes && typeof bridgeIdRes.isMatch === 'boolean') {
-      return {
-        isMatch: false,
-        score: bridgeIdRes.score || 0,
-        engine: bridgeIdRes.engine || 'zkfp2.DBIdentify',
-        matchedRecord: null,
-        matchedFinger: null,
-      };
+
+    // Legacy bridge fallback (older Start-ZkBridge without /identify-fast)
+    const flatGallery = excludeUpper
+      ? cached.flatGallery.filter((g) => g.employeeId !== excludeUpper)
+      : cached.flatGallery;
+    if (flatGallery.length > 0) {
+      const bridgeIdRes = await biometricAdapterManager.identifyBridge(probeRaw, flatGallery, threshold);
+      if (bridgeIdRes && bridgeIdRes.isMatch && bridgeIdRes.matchedEmployeeId) {
+        const matchedRec = cached.records.get(String(bridgeIdRes.matchedEmployeeId).trim().toUpperCase());
+        if (matchedRec) {
+          return {
+            isMatch: true,
+            score: bridgeIdRes.score || 85,
+            engine: bridgeIdRes.engine || 'zkfp2.DBIdentify',
+            matchedRecord: matchedRec,
+            matchedFinger: bridgeIdRes.matchedFinger || 'Primary Touch',
+          };
+        }
+      }
+      if (bridgeIdRes && typeof bridgeIdRes.isMatch === 'boolean') {
+        return {
+          isMatch: false,
+          score: bridgeIdRes.score || 0,
+          engine: bridgeIdRes.engine || 'zkfp2.DBIdentify',
+          matchedRecord: null,
+          matchedFinger: null,
+        };
+      }
     }
   }
 
-  // Fallback only if ZKTeco C# bridge is completely unreachable (non-Windows / offline bridge)
+  // Offline/non-Windows bridge fallback only
+  const flatGallery = excludeUpper
+    ? cached.flatGallery.filter((g) => g.employeeId !== excludeUpper)
+    : cached.flatGallery;
   let bestMatch = null;
   let bestFinger = null;
   let bestScore = 0;

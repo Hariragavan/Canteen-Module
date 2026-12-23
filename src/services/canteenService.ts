@@ -392,16 +392,26 @@ class CanteenService {
     return this.employeesFullPromise;
   }
 
+  private ordersTodayPromise: Promise<void> | null = null;
+
   public async syncOrdersToday(): Promise<void> {
-    const today = new Date().toISOString().slice(0, 10);
-    // Fetch all recent orders (no date filter) so all unclaimed PRINTED slips appear in Counter View
-    const remoteOrders = await apiClient.getOrders(1000);
-    if (Array.isArray(remoteOrders)) {
-      this.orders = [...remoteOrders].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-      const todayTokens = this.orders.filter((o) => o.dateStr === today).map((o) => o.token);
-      const maxTodayToken = todayTokens.length > 0 ? Math.max(...todayTokens) : 0;
-      this.tokenSeq = maxTodayToken >= 999 ? 1 : maxTodayToken + 1;
-    }
+    if (this.ordersTodayPromise) return this.ordersTodayPromise;
+    this.ordersTodayPromise = (async () => {
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        // Fetch all recent orders (no date filter) so all unclaimed PRINTED slips appear in Counter View
+        const remoteOrders = await apiClient.getOrders(1000);
+        if (Array.isArray(remoteOrders)) {
+          this.orders = [...remoteOrders].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+          const todayTokens = this.orders.filter((o) => o.dateStr === today).map((o) => o.token);
+          const maxTodayToken = todayTokens.length > 0 ? Math.max(...todayTokens) : 0;
+          this.tokenSeq = maxTodayToken >= 999 ? 1 : maxTodayToken + 1;
+        }
+      } finally {
+        this.ordersTodayPromise = null;
+      }
+    })();
+    return this.ordersTodayPromise;
   }
 
   public async syncOrdersByDateRange(from?: string, to?: string, limit = 1000): Promise<void> {

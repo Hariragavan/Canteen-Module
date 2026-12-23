@@ -516,6 +516,30 @@ class BiometricAdapterManager {
     return this.callDotNetBridge('/api/fingerprint/verify', 'POST', { probe, candidate, threshold }, 3000);
   }
 
+  async syncGalleryToBridge(version, templates) {
+    const validTemplates = Array.isArray(templates)
+      ? templates.filter((t) => isValidZkV10Template(t?.template))
+      : [];
+    return this.callDotNetBridge(
+      '/api/fingerprint/gallery/sync',
+      'POST',
+      { version: String(version || ''), templates: validTemplates },
+      15000
+    );
+  }
+
+  async identifyFastBridge(probe, threshold = 55, excludeEmployeeId = '') {
+    if (!isValidZkV10Template(probe)) {
+      return { isMatch: false, score: 0, errorMessage: 'Probe template is not ZKFinger V10 format' };
+    }
+    return this.callDotNetBridge(
+      '/api/fingerprint/identify-fast',
+      'POST',
+      { probe, threshold, excludeEmployeeId: String(excludeEmployeeId || '') },
+      3500
+    );
+  }
+
   async identifyBridge(probe, templates, threshold = 55) {
     if (!isValidZkV10Template(probe)) {
       return { isMatch: false, score: 0, errorMessage: 'Probe template is not ZKFinger V10 format' };

@@ -33,6 +33,11 @@ namespace ZKTecoLive20MBridge
         private volatile bool _cancelRequested = false;
         private volatile bool _isCapturing = false;
 
+        // Persistent Aadhaar-style in-memory biometric index (pre-decoded byte[] loaded ONCE, zero DBClear per scan)
+        private readonly Dictionary<int, Dictionary<string, object>> _indexEntries = new Dictionary<int, Dictionary<string, object>>();
+        private readonly Dictionary<int, byte[]> _indexBytes = new Dictionary<int, byte[]>();
+        private string _indexVersion = "";
+
         public ZkHardwareManager()
         {
             string sysDir = Environment.SystemDirectory;
@@ -714,6 +719,197 @@ namespace ZKTecoLive20MBridge
             }
         }
 
+        public Dictionary<string, object> SyncGallery(string version, List<Dictionary<string, object>> gallery)
+        {
+            lock (_sync)
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(version) && _indexVersion == version && _indexEntries.Count > 0)
+                    {
+                        return new Dictionary<string, object>
+                        {
+                            { "success", true },
+                            { "alreadySynced", true },
+                            { "version", _indexVersion },
+                            { "count", _indexEntries.Count }
+                        };
+                    }
+
+                    if (!_sdkInitialized)
+                    {
+                        int initRet = zkfp2.Init();
+                        if (initRet != 0 && initRet != 1)
+                        {
+                            return new Dictionary<string, object>
+                            {
+                                { "success", false },
+                                { "errorMessage", TranslateZkError(initRet) }
+                            };
+                        }
+                        _sdkInitialized = true;
+                    }
+                    EnsureDbAlgorithmInitialized();
+
+                    zkfp2.DBClear(_dbHandle);
+                    _indexEntries.Clear();
+                    _indexBytes.Clear();
+                    int nextFid = 1;
+
+                    if (gallery != null)
+                    {
+                        foreach (var item in gallery)
+                        {
+                            string tB64 = item.ContainsKey("template") ? Convert.ToString(item["template"]) : "";
+                            if (string.IsNullOrWhiteSpace(tB64)) continue;
+                            try
+                            {
+                                byte[] tBytes = Convert.FromBase64String(tB64);
+                                if (!IsValidZkTemplateBytes(tBytes)) continue;
+                                int addRet = zkfp2.DBAdd(_dbHandle, nextFid, tBytes);
+                                if (addRet == 0)
+                                {
+                                    _indexEntries[nextFid] = item;
+                                    _indexBytes[nextFid] = tBytes;
+                                    nextFid++;
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+
+                    _indexVersion = version ?? "";
+                    return new Dictionary<string, object>
+                    {
+                        { "success", true },
+                        { "alreadySynced", false },
+                        { "version", _indexVersion },
+                        { "count", _indexEntries.Count }
+                    };
+                }
+                catch (Exception ex)
+                {
+                    return new Dictionary<string, object>
+                    {
+                        { "success", false },
+                        { "errorMessage", ex.Message }
+                    };
+                }
+            }
+        }
+
+        public Dictionary<string, object> IdentifyFast(string probeB64, int threshold = 55, string excludeEmployeeId = "")
+        {
+            lock (_sync)
+            {
+                if (string.IsNullOrWhiteSpace(probeB64))
+                {
+                    return new Dictionary<string, object>
+                    {
+                        { "isMatch", false },
+                        { "score", 0 },
+                        { "errorMessage", "Probe template is required." }
+                    };
+                }
+                if (_indexEntries.Count == 0)
+                {
+                    return new Dictionary<string, object>
+                    {
+                        { "isMatch", false },
+                        { "score", 0 },
+                        { "needsSync", true },
+                        { "errorMessage", "Biometric index is empty." }
+                    };
+                }
+
+                try
+                {
+                    EnsureDbAlgorithmInitialized();
+                    byte[] probeBytes = Convert.FromBase64String(probeB64);
+                    if (!IsValidZkTemplateBytes(probeBytes))
+                    {
+                        return new Dictionary<string, object>
+                        {
+                            { "isMatch", false },
+                            { "score", 0 },
+                            { "errorMessage", "Probe template is not a valid ZKFinger V10 binary template." }
+                        };
+                    }
+
+                    string excludeUpper = (excludeEmployeeId ?? "").Trim().ToUpperInvariant();
+                    int matchedFid = 0;
+                    int score = 0;
+                    int idRet = zkfp2.DBIdentify(_dbHandle, probeBytes, ref matchedFid, ref score);
+
+                    if (idRet == 0 && matchedFid > 0 && _indexEntries.ContainsKey(matchedFid) && score >= threshold)
+                    {
+                        var matched = _indexEntries[matchedFid];
+                        string mEmpId = Convert.ToString(matched.ContainsKey("employeeId") ? matched["employeeId"] : "").Trim().ToUpperInvariant();
+                        if (string.IsNullOrEmpty(excludeUpper) || mEmpId != excludeUpper)
+                        {
+                            return new Dictionary<string, object>
+                            {
+                                { "isMatch", true },
+                                { "matchedEmployeeId", mEmpId },
+                                { "matchedFinger", matched.ContainsKey("fingerName") ? matched["fingerName"] : "Primary Touch" },
+                                { "score", Math.Min(100, score) },
+                                { "version", _indexVersion },
+                                { "engine", "zkfp2.DBIdentify-indexed" }
+                            };
+                        }
+                    }
+
+                    // Fast in-RAM pre-decoded byte[] DBMatch fallback (no DBClear, no Base64 decode)
+                    int bestScore = 0;
+                    Dictionary<string, object> bestEntry = null;
+                    foreach (var kv in _indexBytes)
+                    {
+                        var entry = _indexEntries[kv.Key];
+                        string mEmpId = Convert.ToString(entry.ContainsKey("employeeId") ? entry["employeeId"] : "").Trim().ToUpperInvariant();
+                        if (!string.IsNullOrEmpty(excludeUpper) && mEmpId == excludeUpper) continue;
+
+                        int mScore = zkfp2.DBMatch(_dbHandle, probeBytes, kv.Value);
+                        if (mScore > bestScore)
+                        {
+                            bestScore = mScore;
+                            bestEntry = entry;
+                        }
+                    }
+
+                    if (bestEntry != null && bestScore >= threshold)
+                    {
+                        return new Dictionary<string, object>
+                        {
+                            { "isMatch", true },
+                            { "matchedEmployeeId", Convert.ToString(bestEntry.ContainsKey("employeeId") ? bestEntry["employeeId"] : "").Trim().ToUpperInvariant() },
+                            { "matchedFinger", bestEntry.ContainsKey("fingerName") ? bestEntry["fingerName"] : "Primary Touch" },
+                            { "score", Math.Min(100, bestScore) },
+                            { "version", _indexVersion },
+                            { "engine", "zkfp2.DBMatch-indexed" }
+                        };
+                    }
+
+                    return new Dictionary<string, object>
+                    {
+                        { "isMatch", false },
+                        { "score", bestScore },
+                        { "version", _indexVersion },
+                        { "engine", "zkfp2.DBIdentify-indexed" },
+                        { "errorMessage", "Fingerprint Not Recognized" }
+                    };
+                }
+                catch (Exception ex)
+                {
+                    return new Dictionary<string, object>
+                    {
+                        { "isMatch", false },
+                        { "score", 0 },
+                        { "errorMessage", ex.Message }
+                    };
+                }
+            }
+        }
+
         public Dictionary<string, object> Identify1ToN(string probeB64, List<Dictionary<string, object>> gallery, int threshold = 55)
         {
             lock (_sync)
@@ -1081,6 +1277,34 @@ namespace ZKTecoLive20MBridge
                     string candidate = body.ContainsKey("candidate") ? Convert.ToString(body["candidate"]) : "";
                     int threshold = body.ContainsKey("threshold") ? Convert.ToInt32(body["threshold"]) : 55;
                     WriteJson(res, 200, manager.Verify1To1(probe, candidate, threshold));
+                    return;
+                }
+
+                if (req.HttpMethod == "POST" && path == "/api/fingerprint/gallery/sync")
+                {
+                    var body = ReadJsonBody(req);
+                    string version = body.ContainsKey("version") ? Convert.ToString(body["version"]) : "";
+                    var rawGallery = body.ContainsKey("templates") ? body["templates"] as object[] : null;
+                    var gallery = new List<Dictionary<string, object>>();
+                    if (rawGallery != null)
+                    {
+                        foreach (object g in rawGallery)
+                        {
+                            var dict = g as Dictionary<string, object>;
+                            if (dict != null) gallery.Add(dict);
+                        }
+                    }
+                    WriteJson(res, 200, manager.SyncGallery(version, gallery));
+                    return;
+                }
+
+                if (req.HttpMethod == "POST" && path == "/api/fingerprint/identify-fast")
+                {
+                    var body = ReadJsonBody(req);
+                    string probe = body.ContainsKey("probe") ? Convert.ToString(body["probe"]) : "";
+                    int threshold = body.ContainsKey("threshold") ? Convert.ToInt32(body["threshold"]) : 55;
+                    string excludeEmp = body.ContainsKey("excludeEmployeeId") ? Convert.ToString(body["excludeEmployeeId"]) : "";
+                    WriteJson(res, 200, manager.IdentifyFast(probe, threshold, excludeEmp));
                     return;
                 }
 
