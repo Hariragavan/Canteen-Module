@@ -17,15 +17,24 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
 }
 Start-Sleep -Milliseconds 300
 
+$ProgramCsPath = Join-Path $BridgeDir "Program.cs"
 $useExe = $false
 if (Test-Path $ExePath) {
-  try {
-    $testProc = Start-Process -FilePath $ExePath -PassThru -WindowStyle Hidden -ErrorAction Stop
-    Start-Sleep -Milliseconds 300
-    Stop-Process -Id $testProc.Id -Force -ErrorAction SilentlyContinue
-    $useExe = $true
-  } catch {
-    Write-Warning "Standalone .exe blocked by Windows policy or failed to launch; using trusted PowerShell bridge host ($PsBridgePath)."
+  $exeFresh = $true
+  if (Test-Path $ProgramCsPath) {
+    $exeFresh = (Get-Item $ExePath).LastWriteTimeUtc -ge (Get-Item $ProgramCsPath).LastWriteTimeUtc
+  }
+  if ($exeFresh) {
+    try {
+      $testProc = Start-Process -FilePath $ExePath -PassThru -WindowStyle Hidden -ErrorAction Stop
+      Start-Sleep -Milliseconds 300
+      Stop-Process -Id $testProc.Id -Force -ErrorAction SilentlyContinue
+      $useExe = $true
+    } catch {
+      Write-Warning "Standalone .exe blocked by Windows policy or failed to launch; using trusted PowerShell bridge host ($PsBridgePath)."
+    }
+  } else {
+    Write-Warning "bin\ZKTecoLive20MBridge.exe is older than Program.cs; compiling & running latest Program.cs via $PsBridgePath."
   }
 }
 

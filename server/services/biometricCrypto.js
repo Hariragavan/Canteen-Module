@@ -2,7 +2,7 @@ import crypto from 'crypto';
 
 const ALGO = 'aes-256-gcm';
 const PREFIX = 'enc:v1:';
-const CAPTURE_TTL_MS = 180 * 1000;
+const CAPTURE_TTL_MS = 300 * 1000;
 
 let cachedKey = null;
 

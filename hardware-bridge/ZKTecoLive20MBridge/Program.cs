@@ -36,7 +36,16 @@ namespace ZKTecoLive20MBridge
         // Persistent Aadhaar-style in-memory biometric index (pre-decoded byte[] loaded ONCE, zero DBClear per scan)
         private readonly Dictionary<int, Dictionary<string, object>> _indexEntries = new Dictionary<int, Dictionary<string, object>>();
         private readonly Dictionary<int, byte[]> _indexBytes = new Dictionary<int, byte[]>();
+        private readonly Dictionary<int, int> _dbFidToIndexId = new Dictionary<int, int>();
         private string _indexVersion = "";
+
+        private void ClearIndex()
+        {
+            _indexEntries.Clear();
+            _indexBytes.Clear();
+            _dbFidToIndexId.Clear();
+            _indexVersion = "";
+        }
 
         public ZkHardwareManager()
         {
@@ -156,14 +165,14 @@ namespace ZKTecoLive20MBridge
                             if (cnt <= 0)
                             {
                                 _lastError = "No ZKTeco fingerprint sensor detected (sensorCount=0).";
-                                if (_dbHandle != IntPtr.Zero) { zkfp2.DBFree(_dbHandle); _dbHandle = IntPtr.Zero; }
+                                if (_dbHandle != IntPtr.Zero) { zkfp2.DBFree(_dbHandle); _dbHandle = IntPtr.Zero; ClearIndex(); }
                                 zkfp2.Terminate();
                                 _sdkInitialized = false;
                             }
                             else
                             {
                                 // Leave disconnected until Connect is explicitly called or auto-connect
-                                if (_dbHandle != IntPtr.Zero) { zkfp2.DBFree(_dbHandle); _dbHandle = IntPtr.Zero; }
+                                if (_dbHandle != IntPtr.Zero) { zkfp2.DBFree(_dbHandle); _dbHandle = IntPtr.Zero; ClearIndex(); }
                                 zkfp2.Terminate();
                                 _sdkInitialized = false;
                                 _lastError = "";
@@ -311,6 +320,7 @@ namespace ZKTecoLive20MBridge
                         zkfp2.DBFree(_dbHandle);
                         _dbHandle = IntPtr.Zero;
                     }
+                    ClearIndex();
                     if (_devHandle != IntPtr.Zero)
                     {
                         zkfp2.CloseDevice(_devHandle);
@@ -752,9 +762,11 @@ namespace ZKTecoLive20MBridge
                     EnsureDbAlgorithmInitialized();
 
                     zkfp2.DBClear(_dbHandle);
-                    _indexEntries.Clear();
-                    _indexBytes.Clear();
-                    int nextFid = 1;
+                    ClearIndex();
+                    int nextMemId = 1;
+                    int nextDbFid = 1;
+                    int dbFailed = 0;
+                    int firstDbAddErr = 0;
 
                     if (gallery != null)
                     {
@@ -766,12 +778,21 @@ namespace ZKTecoLive20MBridge
                             {
                                 byte[] tBytes = Convert.FromBase64String(tB64);
                                 if (!IsValidZkTemplateBytes(tBytes)) continue;
-                                int addRet = zkfp2.DBAdd(_dbHandle, nextFid, tBytes);
+                                // Always keep in pre-decoded RAM index so DBMatch fallback still checks templates even if DBAdd rejects a raw single-tap template
+                                int memId = nextMemId++;
+                                _indexEntries[memId] = item;
+                                _indexBytes[memId] = tBytes;
+
+                                int addRet = zkfp2.DBAdd(_dbHandle, nextDbFid, tBytes);
                                 if (addRet == 0)
                                 {
-                                    _indexEntries[nextFid] = item;
-                                    _indexBytes[nextFid] = tBytes;
-                                    nextFid++;
+                                    _dbFidToIndexId[nextDbFid] = memId;
+                                    nextDbFid++;
+                                }
+                                else
+                                {
+                                    dbFailed++;
+                                    if (firstDbAddErr == 0) firstDbAddErr = addRet;
                                 }
                             }
                             catch { }
@@ -784,7 +805,10 @@ namespace ZKTecoLive20MBridge
                         { "success", true },
                         { "alreadySynced", false },
                         { "version", _indexVersion },
-                        { "count", _indexEntries.Count }
+                        { "count", _indexEntries.Count },
+                        { "dbAdded", _dbFidToIndexId.Count },
+                        { "dbFailed", dbFailed },
+                        { "firstDbAddErr", firstDbAddErr }
                     };
                 }
                 catch (Exception ex)
@@ -824,7 +848,32 @@ namespace ZKTecoLive20MBridge
 
                 try
                 {
+                    if (!_sdkInitialized)
+                    {
+                        int initRet = zkfp2.Init();
+                        if (initRet != 0 && initRet != 1)
+                        {
+                            return new Dictionary<string, object>
+                            {
+                                { "isMatch", false },
+                                { "score", 0 },
+                                { "errorMessage", TranslateZkError(initRet) }
+                            };
+                        }
+                        _sdkInitialized = true;
+                    }
                     EnsureDbAlgorithmInitialized();
+                    if (_indexBytes.Count == 0)
+                    {
+                        return new Dictionary<string, object>
+                        {
+                            { "isMatch", false },
+                            { "score", 0 },
+                            { "needsSync", true },
+                            { "errorMessage", "Biometric index is empty." }
+                        };
+                    }
+
                     byte[] probeBytes = Convert.FromBase64String(probeB64);
                     if (!IsValidZkTemplateBytes(probeBytes))
                     {
@@ -837,25 +886,28 @@ namespace ZKTecoLive20MBridge
                     }
 
                     string excludeUpper = (excludeEmployeeId ?? "").Trim().ToUpperInvariant();
-                    int matchedFid = 0;
-                    int score = 0;
-                    int idRet = zkfp2.DBIdentify(_dbHandle, probeBytes, ref matchedFid, ref score);
-
-                    if (idRet == 0 && matchedFid > 0 && _indexEntries.ContainsKey(matchedFid) && score >= threshold)
+                    if (_dbFidToIndexId.Count > 0)
                     {
-                        var matched = _indexEntries[matchedFid];
-                        string mEmpId = Convert.ToString(matched.ContainsKey("employeeId") ? matched["employeeId"] : "").Trim().ToUpperInvariant();
-                        if (string.IsNullOrEmpty(excludeUpper) || mEmpId != excludeUpper)
+                        int matchedFid = 0;
+                        int score = 0;
+                        int idRet = zkfp2.DBIdentify(_dbHandle, probeBytes, ref matchedFid, ref score);
+
+                        if (idRet == 0 && matchedFid > 0 && _dbFidToIndexId.ContainsKey(matchedFid) && score >= threshold)
                         {
-                            return new Dictionary<string, object>
+                            var matched = _indexEntries[_dbFidToIndexId[matchedFid]];
+                            string mEmpId = Convert.ToString(matched.ContainsKey("employeeId") ? matched["employeeId"] : "").Trim().ToUpperInvariant();
+                            if (string.IsNullOrEmpty(excludeUpper) || mEmpId != excludeUpper)
                             {
-                                { "isMatch", true },
-                                { "matchedEmployeeId", mEmpId },
-                                { "matchedFinger", matched.ContainsKey("fingerName") ? matched["fingerName"] : "Primary Touch" },
-                                { "score", Math.Min(100, score) },
-                                { "version", _indexVersion },
-                                { "engine", "zkfp2.DBIdentify-indexed" }
-                            };
+                                return new Dictionary<string, object>
+                                {
+                                    { "isMatch", true },
+                                    { "matchedEmployeeId", mEmpId },
+                                    { "matchedFinger", matched.ContainsKey("fingerName") ? matched["fingerName"] : "Primary Touch" },
+                                    { "score", Math.Min(100, score) },
+                                    { "version", _indexVersion },
+                                    { "engine", "zkfp2.DBIdentify-indexed" }
+                                };
+                            }
                         }
                     }
 
@@ -952,6 +1004,7 @@ namespace ZKTecoLive20MBridge
                     EnsureDbAlgorithmInitialized();
 
                     zkfp2.DBClear(_dbHandle);
+                    ClearIndex();
                     var fidToEntry = new Dictionary<int, Dictionary<string, object>>();
                     int nextFid = 1;
 

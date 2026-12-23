@@ -995,9 +995,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         const updatedSamples = [...currentSamples, newSample];
         const sortedBest = [...updatedSamples].sort((a, b) => b.quality - a.quality);
         const bestSample = sortedBest[0];
-        const bestTwoSamples = sortedBest.slice(0, 2);
 
-        // On 3/3 samples: await Touch-1 bg duplicate check if still running, then merge without a redundant 2nd 1:N scan
+        // On 3/3 samples: await Touch-1 bg duplicate check if still running, then send all 3 taps for true ZKFinger DBMerge
         if (updatedSamples.length >= 3) {
           let bgStatus: 'ok' | 'duplicate' | 'error' = 'error';
           const pendingPromise = bgDupPromiseRef.current[cardLabel];
@@ -1011,7 +1010,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
           }
 
           const enrollRes = await apiClient.enrollFingerprintSamples({
-            captureIds: bestTwoSamples.map((s) => s.captureId || s.isoTemplate).filter(Boolean),
+            captureIds: updatedSamples.map((s) => s.captureId || s.isoTemplate).filter(Boolean),
             employeeId: excludeEmpId,
             otherCaptureId: otherFinger.enrolledCaptureId || (otherFinger.isoTemplate.startsWith('cap_') ? otherFinger.isoTemplate : undefined),
             skipDuplicateCheck: bgStatus === 'ok',
@@ -1117,6 +1116,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     });
 
   const handleResetFinger1 = () => {
+    bgDupPromiseRef.current['Primary Touch'] = null;
     setFinger1({
       fingerName: finger1.fingerName,
       isoTemplate: '',
@@ -1138,6 +1138,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     });
 
   const handleResetFinger2 = () => {
+    bgDupPromiseRef.current['Backup Touch'] = null;
     setFinger2({
       fingerName: finger2.fingerName,
       isoTemplate: '',
@@ -1592,6 +1593,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     });
 
   const handleEditResetFinger1 = () => {
+    bgDupPromiseRef.current['Primary Touch'] = null;
     setEditFinger1({
       fingerName: editFinger1.fingerName,
       isoTemplate: '',
@@ -1613,6 +1615,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
     });
 
   const handleEditResetFinger2 = () => {
+    bgDupPromiseRef.current['Backup Touch'] = null;
     setEditFinger2({
       fingerName: editFinger2.fingerName,
       isoTemplate: '',

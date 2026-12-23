@@ -560,6 +560,7 @@ function extractDecryptedGalleryFromRecord(rec) {
 // - Stale-while-revalidate: once warm, ALWAYS returns RAM in 0 ms and refreshes silently in background
 // - Incremental upsert/remove on register/edit/delete (0.1 ms, zero full re-download)
 const FP_CACHE_TTL_MS = 30 * 60 * 1000;
+const FP_SNAPSHOT_VERSION = 2;
 const FP_GALLERY_PROJECTION = {
   employeeId: 1,
   employeeName: 1,
@@ -567,8 +568,10 @@ const FP_GALLERY_PROJECTION = {
   adapterType: 1,
   'finger1.fingerName': 1,
   'finger1.template': 1,
+  'finger1.samples.template': 1,
   'finger2.fingerName': 1,
   'finger2.template': 1,
+  'finger2.samples.template': 1,
 };
 
 const __apiDirname = path.dirname(fileURLToPath(import.meta.url));
@@ -578,10 +581,44 @@ let fpGalleryCache = null; // { version: string, records: Map<string, object>, f
 let fpGalleryLoadPromise = null;
 let fpGallerySeq = 0;
 let lastSyncedBridgeVersion = '';
+let lastSyncWarnAt = 0;
 
 function nextGalleryVersion() {
   fpGallerySeq += 1;
   return `v${Date.now()}_${fpGallerySeq}`;
+}
+
+function slimFingerForCache(finger, defaultName) {
+  const canonicalEnc = finger?.template || finger?.isoTemplate || '';
+  const canonicalRaw = decryptTemplate(canonicalEnc);
+  const rawSamples = Array.isArray(finger?.samples) ? finger.samples : [];
+  // Keep extra distinct samples ONLY when canonical matches a raw sample (legacy un-merged enrollment)
+  // Newly DBMerge-enrolled workers only need their single merged canonical template.
+  let extraSamples = [];
+  if (canonicalRaw && rawSamples.length > 0) {
+    const samplePairs = rawSamples
+      .map((s) => ({ enc: s?.template || s?.isoTemplate || '', raw: decryptTemplate(s?.template || s?.isoTemplate || '') }))
+      .filter((p) => Boolean(p.enc && p.raw));
+    const isUnmerged = samplePairs.some((p) => p.raw === canonicalRaw);
+    if (isUnmerged) {
+      const seen = new Set([canonicalRaw]);
+      for (const p of samplePairs) {
+        if (!seen.has(p.raw)) {
+          seen.add(p.raw);
+          extraSamples.push({ template: p.enc });
+        }
+      }
+    }
+  } else if (!canonicalRaw && rawSamples.length > 0) {
+    extraSamples = rawSamples
+      .map((s) => ({ template: s?.template || s?.isoTemplate || '' }))
+      .filter((s) => Boolean(s.template));
+  }
+  return {
+    fingerName: finger?.fingerName || defaultName,
+    template: canonicalEnc,
+    ...(extraSamples.length > 0 ? { samples: extraSamples } : {}),
+  };
 }
 
 function saveEncryptedSnapshotToDisk(recordsMap) {
@@ -592,10 +629,26 @@ function saveEncryptedSnapshotToDisk(recordsMap) {
       employeeName: rec.employeeName || '',
       dept: rec.dept || 'Worker',
       adapterType: rec.adapterType || 'zkteco-live20m',
-      finger1: { fingerName: rec.finger1?.fingerName || 'Primary Touch', template: rec.finger1?.template || '' },
-      finger2: { fingerName: rec.finger2?.fingerName || 'Backup Touch', template: rec.finger2?.template || '' },
+      finger1: {
+        fingerName: rec.finger1?.fingerName || 'Primary Touch',
+        template: rec.finger1?.template || '',
+        ...(Array.isArray(rec.finger1?.samples) && rec.finger1.samples.length > 0
+          ? { samples: rec.finger1.samples.map((s) => ({ template: s?.template || '' })).filter((s) => Boolean(s.template)) }
+          : {}),
+      },
+      finger2: {
+        fingerName: rec.finger2?.fingerName || 'Backup Touch',
+        template: rec.finger2?.template || '',
+        ...(Array.isArray(rec.finger2?.samples) && rec.finger2.samples.length > 0
+          ? { samples: rec.finger2.samples.map((s) => ({ template: s?.template || '' })).filter((s) => Boolean(s.template)) }
+          : {}),
+      },
     }));
-    fs.writeFileSync(FP_SNAPSHOT_FILE, JSON.stringify({ savedAt: Date.now(), list: slimList }), 'utf8');
+    fs.writeFileSync(
+      FP_SNAPSHOT_FILE,
+      JSON.stringify({ snapshotVersion: FP_SNAPSHOT_VERSION, savedAt: Date.now(), list: slimList }),
+      'utf8'
+    );
   } catch {
     // Non-fatal if read-only disk
   }
@@ -606,16 +659,23 @@ function loadEncryptedSnapshotFromDisk() {
   try {
     if (!fs.existsSync(FP_SNAPSHOT_FILE)) return null;
     const raw = JSON.parse(fs.readFileSync(FP_SNAPSHOT_FILE, 'utf8'));
+    if (raw?.snapshotVersion !== FP_SNAPSHOT_VERSION) return null;
     if (!Array.isArray(raw?.list) || raw.list.length === 0) return null;
     const records = new Map();
     const flatGallery = [];
+    let decryptFails = 0;
     for (const rec of raw.list) {
       const empId = String(rec.employeeId || '').trim().toUpperCase();
       if (!empId) continue;
       records.set(empId, { ...rec, employeeId: empId });
-      flatGallery.push(...buildGalleryItemsForRecord(rec));
+      const built = buildGalleryItemsForRecord(rec);
+      flatGallery.push(...built.items);
+      decryptFails += built.decryptFails;
     }
-    if (records.size === 0) return null;
+    if (records.size === 0 || flatGallery.length === 0) return null;
+    if (decryptFails > 0) {
+      console.warn(`[fp-cache] WARNING: ${decryptFails} snapshot template(s) failed to decrypt (check BIOMETRIC_ENCRYPTION_KEY / MONGODB_URI).`);
+    }
     console.log(`[fp-cache] Boot-loaded ${records.size} workers (${flatGallery.length} templates) from local snapshot`);
     return { version: nextGalleryVersion(), records, flatGallery, loadedAt: raw.savedAt || Date.now() };
   } catch {
@@ -625,17 +685,36 @@ function loadEncryptedSnapshotFromDisk() {
 
 function buildGalleryItemsForRecord(rec) {
   const empId = String(rec?.employeeId || '').trim().toUpperCase();
-  if (!empId) return [];
+  if (!empId) return { items: [], decryptFails: 0 };
   const items = [];
+  const seen = new Set();
+  let decryptFails = 0;
   const pushTpl = (fingerName, storedTpl) => {
+    if (!storedTpl) return;
     const raw = decryptTemplate(storedTpl);
-    if (raw) {
-      items.push({ employeeId: empId, fingerName, template: raw });
+    if (!raw) {
+      decryptFails += 1;
+      return;
     }
+    if (seen.has(raw)) return;
+    seen.add(raw);
+    items.push({ employeeId: empId, fingerName, template: raw });
   };
-  pushTpl(rec.finger1?.fingerName || 'Primary Touch', rec.finger1?.template);
-  pushTpl(rec.finger2?.fingerName || 'Backup Touch', rec.finger2?.template);
-  return items;
+  const f1Name = rec.finger1?.fingerName || 'Primary Touch';
+  pushTpl(f1Name, rec.finger1?.template || rec.finger1?.isoTemplate);
+  if (Array.isArray(rec.finger1?.samples)) {
+    for (const s of rec.finger1.samples) {
+      pushTpl(f1Name, s?.template || s?.isoTemplate);
+    }
+  }
+  const f2Name = rec.finger2?.fingerName || 'Backup Touch';
+  pushTpl(f2Name, rec.finger2?.template || rec.finger2?.isoTemplate);
+  if (Array.isArray(rec.finger2?.samples)) {
+    for (const s of rec.finger2.samples) {
+      pushTpl(f2Name, s?.template || s?.isoTemplate);
+    }
+  }
+  return { items, decryptFails };
 }
 
 async function ensureBridgeIndexSynced(cacheObj) {
@@ -644,7 +723,19 @@ async function ensureBridgeIndexSynced(cacheObj) {
   const syncRes = await biometricAdapterManager.syncGalleryToBridge(cacheObj.version, cacheObj.flatGallery);
   if (syncRes && syncRes.success) {
     lastSyncedBridgeVersion = cacheObj.version;
+    if (syncRes.dbFailed > 0 || !syncRes.alreadySynced) {
+      console.log(
+        `[fp-sync] Index synced: version=${syncRes.version} count=${syncRes.count} dbAdded=${syncRes.dbAdded ?? syncRes.count} dbFailed=${syncRes.dbFailed ?? 0}${syncRes.firstDbAddErr ? ` firstErr=${syncRes.firstDbAddErr}` : ''}`
+      );
+    }
     return true;
+  }
+  const now = Date.now();
+  if (now - lastSyncWarnAt > 15000) {
+    lastSyncWarnAt = now;
+    console.warn(
+      `[fp-sync] Bridge /gallery/sync failed (${syncRes?.error || 'no response'}). Rebuild or remove stale bin\\ZKTecoLive20MBridge.exe if using legacy bridge.`
+    );
   }
   return false;
 }
@@ -657,12 +748,12 @@ function upsertFingerprintGalleryEntry(rec) {
     employeeName: rec.employeeName || '',
     dept: rec.dept || 'Worker',
     adapterType: rec.adapterType || 'zkteco-live20m',
-    finger1: { fingerName: rec.finger1?.fingerName || 'Primary Touch', template: rec.finger1?.template || '' },
-    finger2: { fingerName: rec.finger2?.fingerName || 'Backup Touch', template: rec.finger2?.template || '' },
+    finger1: slimFingerForCache(rec.finger1, 'Primary Touch'),
+    finger2: slimFingerForCache(rec.finger2, 'Backup Touch'),
   };
   fpGalleryCache.records.set(empId, slimRec);
   fpGalleryCache.flatGallery = fpGalleryCache.flatGallery.filter((g) => g.employeeId !== empId);
-  fpGalleryCache.flatGallery.push(...buildGalleryItemsForRecord(slimRec));
+  fpGalleryCache.flatGallery.push(...buildGalleryItemsForRecord(slimRec).items);
   fpGalleryCache.version = nextGalleryVersion();
   saveEncryptedSnapshotToDisk(fpGalleryCache.records);
   // Push updated native index in background (non-blocking)
@@ -687,14 +778,28 @@ function refreshFingerprintGalleryInBackground() {
       const list = await Fingerprint.find({ isActive: { $ne: false } }, FP_GALLERY_PROJECTION).lean();
       const records = new Map();
       const flatGallery = [];
+      let decryptFails = 0;
       for (const rec of list) {
         const empId = String(rec.employeeId || '').trim().toUpperCase();
         if (!empId) continue;
-        records.set(empId, { ...rec, employeeId: empId });
-        flatGallery.push(...buildGalleryItemsForRecord(rec));
+        const slimRec = {
+          employeeId: empId,
+          employeeName: rec.employeeName || '',
+          dept: rec.dept || 'Worker',
+          adapterType: rec.adapterType || 'zkteco-live20m',
+          finger1: slimFingerForCache(rec.finger1, 'Primary Touch'),
+          finger2: slimFingerForCache(rec.finger2, 'Backup Touch'),
+        };
+        records.set(empId, slimRec);
+        const built = buildGalleryItemsForRecord(slimRec);
+        flatGallery.push(...built.items);
+        decryptFails += built.decryptFails;
       }
       fpGalleryCache = { version: nextGalleryVersion(), records, flatGallery, loadedAt: Date.now() };
       saveEncryptedSnapshotToDisk(records);
+      if (decryptFails > 0) {
+        console.warn(`[fp-cache] WARNING: ${decryptFails} DB template(s) failed to decrypt! Ensure kiosk .env BIOMETRIC_ENCRYPTION_KEY / MONGODB_URI matches the DB.`);
+      }
       console.log(`[fp-cache] Loaded ${records.size} workers (${flatGallery.length} templates) from DB in ${Date.now() - t0}ms`);
       // Pre-load into native ZKTeco C++ DBHandle index immediately
       ensureBridgeIndexSynced(fpGalleryCache).catch(() => {});
@@ -785,6 +890,9 @@ async function identifyAgainstStoredRecords(probeRaw, { excludeEmployeeId, thres
           matchedFinger: null,
         };
       }
+      if (fastRes?.errorMessage) {
+        console.warn(`[fp-identify] identifyFastBridge error: ${fastRes.errorMessage}`);
+      }
     }
 
     // Legacy bridge fallback (older Start-ZkBridge without /identify-fast)
@@ -814,6 +922,7 @@ async function identifyAgainstStoredRecords(probeRaw, { excludeEmployeeId, thres
           matchedFinger: null,
         };
       }
+      console.warn(`[fp-identify] Legacy identifyBridge returned no result for ${flatGallery.length} templates.`);
     }
   }
 
@@ -1599,7 +1708,7 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
       adapterHint: cfg.preferredAdapter || 'auto',
     });
     const tId = Date.now();
-    console.log(`[scan-meal] cfg=${tCfg - t0}ms identify=${tId - tCfg}ms match=${idRes.isMatch} engine=${idRes.engine}`);
+    console.log(`[scan-meal] cfg=${tCfg - t0}ms identify=${tId - tCfg}ms match=${idRes.isMatch} score=${idRes.score || 0} engine=${idRes.engine}`);
 
     if (!idRes.isMatch || !idRes.matchedRecord) {
       return res.json({
