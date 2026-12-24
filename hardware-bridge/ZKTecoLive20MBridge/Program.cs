@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -32,6 +33,28 @@ namespace ZKTecoLive20MBridge
         private string _lastError = "";
         private volatile bool _cancelRequested = false;
         private volatile bool _isCapturing = false;
+        private volatile Dictionary<string, object> _lastStatusSnapshot = null;
+
+        private Dictionary<string, object> BuildStatusLocked()
+        {
+            bool isConnected = _sdkInitialized && _devHandle != IntPtr.Zero;
+            var snap = new Dictionary<string, object>
+            {
+                { "connected", isConnected },
+                { "deviceName", _deviceName },
+                { "serialNumber", isConnected ? _serialNumber : "" },
+                { "firmwareVersion", isConnected ? _firmwareVersion : "" },
+                { "sdkInitialized", _sdkInitialized },
+                { "sensorCount", isConnected ? Math.Max(1, _sensorCount) : _sensorCount },
+                { "width", _width },
+                { "height", _height },
+                { "dpi", _dpi },
+                { "isCapturing", _isCapturing },
+                { "errorMessage", isConnected ? "" : (_lastError ?? "Device Disconnected") }
+            };
+            _lastStatusSnapshot = snap;
+            return snap;
+        }
 
         // Persistent Aadhaar-style in-memory biometric index (pre-decoded byte[] loaded ONCE, zero DBClear per scan)
         private readonly Dictionary<int, Dictionary<string, object>> _indexEntries = new Dictionary<int, Dictionary<string, object>>();
@@ -150,7 +173,33 @@ namespace ZKTecoLive20MBridge
 
         public Dictionary<string, object> GetStatus(bool probeIfClosed)
         {
-            lock (_sync)
+            // Never block /api/fingerprint/status behind an active 6-10s Capture() wait loop or busy DB call.
+            // Blocking causes frontend resolveLocalBiometricBase() (1400ms timeout) to fall back to Vercel and falsely report "Sensor Disconnected".
+            if (_isCapturing || !Monitor.TryEnter(_sync, 250))
+            {
+                var snap = _lastStatusSnapshot;
+                if (snap != null)
+                {
+                    var copy = new Dictionary<string, object>(snap);
+                    copy["isCapturing"] = _isCapturing;
+                    return copy;
+                }
+                return new Dictionary<string, object>
+                {
+                    { "connected", _sdkInitialized && _devHandle != IntPtr.Zero },
+                    { "deviceName", _deviceName },
+                    { "serialNumber", _serialNumber },
+                    { "firmwareVersion", _firmwareVersion },
+                    { "sdkInitialized", _sdkInitialized },
+                    { "sensorCount", _sensorCount },
+                    { "width", _width },
+                    { "height", _height },
+                    { "dpi", _dpi },
+                    { "isCapturing", _isCapturing },
+                    { "errorMessage", _isCapturing ? "" : (_lastError ?? "") }
+                };
+            }
+            try
             {
                 if (probeIfClosed && _devHandle == IntPtr.Zero && !_isCapturing)
                 {
@@ -193,21 +242,11 @@ namespace ZKTecoLive20MBridge
                     }
                 }
 
-                bool isConnected = _sdkInitialized && _devHandle != IntPtr.Zero;
-                return new Dictionary<string, object>
-                {
-                    { "connected", isConnected },
-                    { "deviceName", _deviceName },
-                    { "serialNumber", isConnected ? _serialNumber : "" },
-                    { "firmwareVersion", isConnected ? _firmwareVersion : "" },
-                    { "sdkInitialized", _sdkInitialized },
-                    { "sensorCount", isConnected ? Math.Max(1, _sensorCount) : _sensorCount },
-                    { "width", _width },
-                    { "height", _height },
-                    { "dpi", _dpi },
-                    { "isCapturing", _isCapturing },
-                    { "errorMessage", isConnected ? "" : (_lastError ?? "Device Disconnected") }
-                };
+                return BuildStatusLocked();
+            }
+            finally
+            {
+                Monitor.Exit(_sync);
             }
         }
 
@@ -338,16 +377,7 @@ namespace ZKTecoLive20MBridge
                     _lastError = ex.Message;
                 }
 
-                return new Dictionary<string, object>
-                {
-                    { "connected", false },
-                    { "sdkInitialized", false },
-                    { "sensorCount", 0 },
-                    { "deviceName", _deviceName },
-                    { "serialNumber", "" },
-                    { "firmwareVersion", "" },
-                    { "errorMessage", _lastError }
-                };
+                return BuildStatusLocked();
             }
         }
 
@@ -450,6 +480,7 @@ namespace ZKTecoLive20MBridge
 
                 _cancelRequested = false;
                 _isCapturing = true;
+                BuildStatusLocked();
                 try
                 {
                     byte[] imgBuffer = new byte[_width * _height];
@@ -538,6 +569,7 @@ namespace ZKTecoLive20MBridge
                             {
                                 _lastError = TranslateZkError(ret);
                                 _devHandle = IntPtr.Zero;
+                                BuildStatusLocked();
                                 return new Dictionary<string, object>
                                 {
                                     { "success", false },
@@ -562,6 +594,7 @@ namespace ZKTecoLive20MBridge
                 finally
                 {
                     _isCapturing = false;
+                    BuildStatusLocked();
                 }
             }
         }
@@ -1309,7 +1342,7 @@ namespace ZKTecoLive20MBridge
                 if (req.HttpMethod == "POST" && path == "/api/fingerprint/enroll")
                 {
                     var body = ReadJsonBody(req);
-                    var rawList = body.ContainsKey("samples") ? body["samples"] as object[] : null;
+                    var rawList = body.ContainsKey("samples") ? body["samples"] as IEnumerable : null;
                     var samples = new List<string>();
                     if (rawList != null)
                     {
@@ -1337,14 +1370,27 @@ namespace ZKTecoLive20MBridge
                 {
                     var body = ReadJsonBody(req);
                     string version = body.ContainsKey("version") ? Convert.ToString(body["version"]) : "";
-                    var rawGallery = body.ContainsKey("templates") ? body["templates"] as object[] : null;
+                    var rawGallery = body.ContainsKey("templates") ? body["templates"] as IEnumerable : null;
                     var gallery = new List<Dictionary<string, object>>();
                     if (rawGallery != null)
                     {
                         foreach (object g in rawGallery)
                         {
                             var dict = g as Dictionary<string, object>;
-                            if (dict != null) gallery.Add(dict);
+                            if (dict != null)
+                            {
+                                gallery.Add(dict);
+                            }
+                            else
+                            {
+                                var idict = g as IDictionary;
+                                if (idict != null)
+                                {
+                                    var copy = new Dictionary<string, object>();
+                                    foreach (DictionaryEntry de in idict) copy[Convert.ToString(de.Key)] = de.Value;
+                                    gallery.Add(copy);
+                                }
+                            }
                         }
                     }
                     WriteJson(res, 200, manager.SyncGallery(version, gallery));
@@ -1366,14 +1412,27 @@ namespace ZKTecoLive20MBridge
                     var body = ReadJsonBody(req);
                     string probe = body.ContainsKey("probe") ? Convert.ToString(body["probe"]) : "";
                     int threshold = body.ContainsKey("threshold") ? Convert.ToInt32(body["threshold"]) : 55;
-                    var rawGallery = body.ContainsKey("templates") ? body["templates"] as object[] : null;
+                    var rawGallery = body.ContainsKey("templates") ? body["templates"] as IEnumerable : null;
                     var gallery = new List<Dictionary<string, object>>();
                     if (rawGallery != null)
                     {
                         foreach (object g in rawGallery)
                         {
                             var dict = g as Dictionary<string, object>;
-                            if (dict != null) gallery.Add(dict);
+                            if (dict != null)
+                            {
+                                gallery.Add(dict);
+                            }
+                            else
+                            {
+                                var idict = g as IDictionary;
+                                if (idict != null)
+                                {
+                                    var copy = new Dictionary<string, object>();
+                                    foreach (DictionaryEntry de in idict) copy[Convert.ToString(de.Key)] = de.Value;
+                                    gallery.Add(copy);
+                                }
+                            }
                         }
                     }
                     WriteJson(res, 200, manager.Identify1ToN(probe, gallery, threshold));

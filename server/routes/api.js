@@ -721,7 +721,7 @@ async function ensureBridgeIndexSynced(cacheObj) {
   if (!cacheObj || cacheObj.flatGallery.length === 0) return false;
   if (lastSyncedBridgeVersion === cacheObj.version) return true;
   const syncRes = await biometricAdapterManager.syncGalleryToBridge(cacheObj.version, cacheObj.flatGallery);
-  if (syncRes && syncRes.success) {
+  if (syncRes && syncRes.success && (syncRes.count > 0 || cacheObj.flatGallery.length === 0)) {
     lastSyncedBridgeVersion = cacheObj.version;
     if (syncRes.dbFailed > 0 || !syncRes.alreadySynced) {
       console.log(
@@ -734,7 +734,7 @@ async function ensureBridgeIndexSynced(cacheObj) {
   if (now - lastSyncWarnAt > 15000) {
     lastSyncWarnAt = now;
     console.warn(
-      `[fp-sync] Bridge /gallery/sync failed (${syncRes?.error || 'no response'}). Rebuild or remove stale bin\\ZKTecoLive20MBridge.exe if using legacy bridge.`
+      `[fp-sync] Bridge /gallery/sync failed (success=${syncRes?.success} count=${syncRes?.count} error=${syncRes?.error || syncRes?.errorMessage || 'no response'}). Rebuild or update hardware-bridge.`
     );
   }
   return false;
