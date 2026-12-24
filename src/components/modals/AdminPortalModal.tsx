@@ -951,8 +951,11 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         }
       }
 
-      const res = await apiClient.captureFingerprintSample(5000, 55);
-      setHwPhase('connected');
+      const res = await apiClient.captureFingerprintSample(8000, 55);
+      setHwPhase(res.connected === false ? 'disconnected' : 'connected');
+      if (res.connected === false) {
+        setHwStatus((prev) => ({ ...prev, connected: false, sdkInitialized: false }));
+      }
 
       if (res.success && res.captureId) {
         if (res.livenessPassed === false) {

@@ -60,6 +60,7 @@ namespace ZKTecoLive20MBridge
         private readonly Dictionary<int, Dictionary<string, object>> _indexEntries = new Dictionary<int, Dictionary<string, object>>();
         private readonly Dictionary<int, byte[]> _indexBytes = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, int> _dbFidToIndexId = new Dictionary<int, int>();
+        private readonly HashSet<int> _dbFallbackOnlyIds = new HashSet<int>();
         private string _indexVersion = "";
 
         private void ClearIndex()
@@ -67,6 +68,7 @@ namespace ZKTecoLive20MBridge
             _indexEntries.Clear();
             _indexBytes.Clear();
             _dbFidToIndexId.Clear();
+            _dbFallbackOnlyIds.Clear();
             _indexVersion = "";
         }
 
@@ -824,6 +826,7 @@ namespace ZKTecoLive20MBridge
                                 }
                                 else
                                 {
+                                    _dbFallbackOnlyIds.Add(memId);
                                     dbFailed++;
                                     if (firstDbAddErr == 0) firstDbAddErr = addRet;
                                 }
@@ -919,11 +922,14 @@ namespace ZKTecoLive20MBridge
                     }
 
                     string excludeUpper = (excludeEmployeeId ?? "").Trim().ToUpperInvariant();
+                    bool matchedExcluded = false;
+                    int idScore = 0;
                     if (_dbFidToIndexId.Count > 0)
                     {
                         int matchedFid = 0;
                         int score = 0;
                         int idRet = zkfp2.DBIdentify(_dbHandle, probeBytes, ref matchedFid, ref score);
+                        idScore = Math.Max(0, score);
 
                         if (idRet == 0 && matchedFid > 0 && _dbFidToIndexId.ContainsKey(matchedFid) && score >= threshold)
                         {
@@ -941,19 +947,26 @@ namespace ZKTecoLive20MBridge
                                     { "engine", "zkfp2.DBIdentify-indexed" }
                                 };
                             }
+                            matchedExcluded = true;
                         }
                     }
 
-                    // Fast in-RAM pre-decoded byte[] DBMatch fallback (no DBClear, no Base64 decode)
-                    int bestScore = 0;
+                    // Only scan all entries with DBMatch if DBIdentify hit an excluded user or had no DBAdd index at all.
+                    // Otherwise only check _dbFallbackOnlyIds (templates rejected by DBAdd) so new-user registration stays instant (~10ms instead of 3-8s!).
+                    IEnumerable<int> fallbackIds = (matchedExcluded || _dbFidToIndexId.Count == 0)
+                        ? (IEnumerable<int>)_indexBytes.Keys
+                        : _dbFallbackOnlyIds;
+
+                    int bestScore = matchedExcluded ? 0 : idScore;
                     Dictionary<string, object> bestEntry = null;
-                    foreach (var kv in _indexBytes)
+                    foreach (int idKey in fallbackIds)
                     {
-                        var entry = _indexEntries[kv.Key];
+                        if (!_indexBytes.ContainsKey(idKey) || !_indexEntries.ContainsKey(idKey)) continue;
+                        var entry = _indexEntries[idKey];
                         string mEmpId = Convert.ToString(entry.ContainsKey("employeeId") ? entry["employeeId"] : "").Trim().ToUpperInvariant();
                         if (!string.IsNullOrEmpty(excludeUpper) && mEmpId == excludeUpper) continue;
 
-                        int mScore = zkfp2.DBMatch(_dbHandle, probeBytes, kv.Value);
+                        int mScore = zkfp2.DBMatch(_dbHandle, probeBytes, _indexBytes[idKey]);
                         if (mScore > bestScore)
                         {
                             bestScore = mScore;

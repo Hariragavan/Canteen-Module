@@ -893,6 +893,15 @@ async function identifyAgainstStoredRecords(probeRaw, { excludeEmployeeId, thres
       if (fastRes?.errorMessage) {
         console.warn(`[fp-identify] identifyFastBridge error: ${fastRes.errorMessage}`);
       }
+      // Persistent native index IS synced; do not double-hammer the busy bridge lock with a redundant full-gallery /identify upload
+      return {
+        isMatch: false,
+        score: 0,
+        engine: 'zkfp2.DBIdentify-indexed-timeout',
+        matchedRecord: null,
+        matchedFinger: null,
+        errorMessage: fastRes?.errorMessage || 'Biometric matcher timed out; please retry.',
+      };
     }
 
     // Legacy bridge fallback (older Start-ZkBridge without /identify-fast)
@@ -1646,7 +1655,7 @@ router.post('/fingerprint/identify', async (req, res) => {
       return res.json({
         isMatch: false,
         score: idRes.score || 0,
-        errorMessage: 'Fingerprint Not Recognized',
+        errorMessage: idRes.errorMessage || 'Fingerprint Not Recognized',
       });
     }
 

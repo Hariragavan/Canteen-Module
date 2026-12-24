@@ -536,7 +536,7 @@ class BiometricAdapterManager {
       '/api/fingerprint/identify-fast',
       'POST',
       { probe, threshold, excludeEmployeeId: String(excludeEmployeeId || '') },
-      3500
+      8000
     );
   }
 
@@ -924,6 +924,51 @@ class BiometricAdapterManager {
   }
 
   async capture(config = {}, { timeout = 10000, quality = 60 } = {}) {
+    // Fast path: when Windows C# bridge is active, skip scanning 14 dead RD/Mantra/SecuGen ports on every touch
+    if (process.platform === 'win32' && (!config.preferredAdapter || config.preferredAdapter === 'auto' || config.preferredAdapter === 'zkteco-live20m')) {
+      const bridgeStatus = await this.getBridgeStatus();
+      if (bridgeStatus && bridgeStatus.connected) {
+        let bCap = await this.captureBridge(timeout, quality);
+        if (!bCap) {
+          await new Promise((r) => setTimeout(r, 350));
+          bCap = await this.captureBridge(timeout, quality);
+        }
+        if (bCap) {
+          return {
+            success: Boolean(bCap.success),
+            errorCode: Number(bCap.errorCode ?? (bCap.success ? 0 : -8)),
+            errorDescription: bCap.errorMessage || (bCap.success ? 'Capture successful' : 'Capture failed'),
+            make: 'ZKTeco',
+            model: bCap.deviceName || bridgeStatus.deviceName || 'Live20M',
+            serialNo: bCap.serialNumber || bridgeStatus.serialNumber || '',
+            adapterType: 'zkteco-live20m',
+            templateFormat: 'ZKFINGER_V10',
+            template: bCap.template || '',
+            isoTemplate: bCap.template || '',
+            bitmapData: bCap.bitmapData || '',
+            imageWidth: bCap.width || bridgeStatus.width || 300,
+            imageHeight: bCap.height || bridgeStatus.height || 400,
+            quality: Number(bCap.quality || 0),
+            livenessPassed: bCap.livenessPassed !== false,
+          };
+        }
+        return {
+          success: false,
+          errorCode: -12,
+          errorDescription: 'Sensor busy finishing previous scan. Please place finger and tap again.',
+          make: 'ZKTeco',
+          model: bridgeStatus.deviceName || 'Live20M',
+          adapterType: 'zkteco-live20m',
+          templateFormat: 'ZKFINGER_V10',
+          template: '',
+          isoTemplate: '',
+          bitmapData: '',
+          quality: 0,
+          livenessPassed: true,
+        };
+      }
+    }
+
     const device = await this.resolveTargetDevice(config);
     if (!device) {
       return {
@@ -962,6 +1007,21 @@ class BiometricAdapterManager {
             livenessPassed: bCap.livenessPassed !== false,
           };
         }
+        // Do NOT fall through to runZkWindowsSdkAction PowerShell subprocess while C# bridge owns the USB handle
+        return {
+          success: false,
+          errorCode: -12,
+          errorDescription: 'Sensor busy finishing previous scan. Please place finger and tap again.',
+          make: 'ZKTeco',
+          model: device.model || 'Live20M',
+          adapterType: 'zkteco-live20m',
+          templateFormat: 'ZKFINGER_V10',
+          template: '',
+          isoTemplate: '',
+          bitmapData: '',
+          quality: 0,
+          livenessPassed: true,
+        };
       }
 
       // 1b. HTTP ZKBioOnline bridge

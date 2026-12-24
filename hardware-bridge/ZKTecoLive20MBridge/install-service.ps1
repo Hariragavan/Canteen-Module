@@ -80,34 +80,32 @@ if (-not $healthy) {
   Write-Warning "Bridge process did not answer on http://127.0.0.1:$Port yet."
 }
 
-# Also ensure local Node hardware API (127.0.0.1:5000) is running so Vercel HTTPS apps can reach this laptop's USB scanner
+# Also restart local Node hardware API (127.0.0.1:5000) so updated server/ files always load in memory
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $BridgeDir)
 $ServerEntry = Join-Path $RepoRoot "server\index.js"
 if (Test-Path $ServerEntry) {
-  $nodeListening = $false
-  try {
-    $pingNode = Invoke-WebRequest -Uri "http://127.0.0.1:5000/health" -UseBasicParsing -TimeoutSec 2
-    if ($pingNode.StatusCode -eq 200) { $nodeListening = $true }
-  } catch { }
+  Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object {
+    $_.CommandLine -match 'server[/\\]index\.js'
+  } | ForEach-Object {
+    Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+  }
+  Start-Sleep -Milliseconds 300
 
+  Write-Host "Starting local kiosk biometric server (http://127.0.0.1:5000) for Vercel/Local browser access..."
+  Start-Process -FilePath "node" -ArgumentList "server/index.js" -WorkingDirectory $RepoRoot -WindowStyle Hidden
+  $nodeListening = $false
+  for ($j = 0; $j -lt 15; $j++) {
+    Start-Sleep -Milliseconds 400
+    try {
+      $nResp = Invoke-WebRequest -Uri "http://127.0.0.1:5000/api/fingerprint/status" -UseBasicParsing -TimeoutSec 2
+      if ($nResp.StatusCode -eq 200) {
+        Write-Host "Local Biometric API READY (http://127.0.0.1:5000): $($nResp.Content)"
+        $nodeListening = $true
+        break
+      }
+    } catch { }
+  }
   if (-not $nodeListening) {
-    Write-Host "Starting local kiosk biometric server (http://127.0.0.1:5000) for Vercel/Local browser access..."
-    Start-Process -FilePath "node" -ArgumentList "server/index.js" -WorkingDirectory $RepoRoot -WindowStyle Hidden
-    for ($j = 0; $j -lt 15; $j++) {
-      Start-Sleep -Milliseconds 400
-      try {
-        $nResp = Invoke-WebRequest -Uri "http://127.0.0.1:5000/api/fingerprint/status" -UseBasicParsing -TimeoutSec 2
-        if ($nResp.StatusCode -eq 200) {
-          Write-Host "Local Biometric API READY (http://127.0.0.1:5000): $($nResp.Content)"
-          $nodeListening = $true
-          break
-        }
-      } catch { }
-    }
-    if (-not $nodeListening) {
-      Write-Warning "Local Node biometric server did not respond on http://127.0.0.1:5000 yet. Run 'node server/index.js' from $RepoRoot if needed."
-    }
-  } else {
-    Write-Host "Local Biometric API already active on http://127.0.0.1:5000."
+    Write-Warning "Local Node biometric server did not respond on http://127.0.0.1:5000 yet. Run 'node server/index.js' from $RepoRoot if needed."
   }
 }

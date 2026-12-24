@@ -48,16 +48,17 @@ class ApiClient {
   private async resolveLocalBiometricBase(force = false): Promise<string> {
     if (!this.isRemoteBrowser()) return '';
     const now = Date.now();
-    const ttl = this.localHardwareBaseUrl ? 15000 : 4000;
+    const ttl = this.localHardwareBaseUrl ? 5 * 60 * 1000 : 4000;
     if (!force && now - this.localHardwareCheckedAt < ttl) {
       return this.localHardwareBaseUrl || '';
     }
 
     for (const candidate of ['http://127.0.0.1:5000', 'http://localhost:5000']) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 1400);
+      const timer = setTimeout(() => controller.abort(), 3000);
       try {
-        const res = await fetch(`${candidate}/api/fingerprint/status`, {
+        // Probe /health (pure Express, zero USB lock) so an active scan never causes a false fallback to Vercel
+        const res = await fetch(`${candidate}/health`, {
           cache: 'no-store',
           signal: controller.signal,
         });
