@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { Order, VerificationResult } from '../../types';
 import type { ScannerDiagnosticInfo } from '../../hooks/useBarcodeScanner';
-import { canteenService } from '../../services/canteenService';
+import { canteenService, formatTokenNumber } from '../../services/canteenService';
 import { apiClient } from '../../services/apiClient';
 import { soundEngine } from '../../services/soundEngine';
 import { startCameraWithFacingMode } from '../../services/faceMatcherService';
@@ -203,7 +203,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
   const handleResetToken = useCallback(async (e: React.MouseEvent, ord: Order) => {
     e.stopPropagation();
     const confirmed = window.confirm(
-      `Cancel & Reset Token #${ord.token} (${ord.name} - ${ord.meal})?\n\nThis will permanently delete this saved token log (e.g. if the printer had a problem or jammed).`
+      `Cancel & Reset Token #${formatTokenNumber(ord.token)} (${ord.name} - ${ord.meal})?\n\nThis will permanently delete this saved token log (e.g. if the printer had a problem or jammed).`
     );
     if (!confirmed) return;
 
@@ -728,7 +728,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                   ORDER VERIFIED & DISPENSED
                 </span>
                 <h3 className="text-3xl sm:text-4xl font-black text-slate-900 mt-2 font-mono tracking-tight">
-                  TOKEN #{verificationResult.order.token}
+                  TOKEN #{formatTokenNumber(verificationResult.order.token)}
                 </h3>
                 <p className="text-base sm:text-lg font-bold text-slate-800 mt-0.5">
                   {verificationResult.order.name}{' '}
@@ -760,7 +760,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                   SECURITY ALERT: MEAL ALREADY CLAIMED
                 </span>
                 <h3 className="text-3xl sm:text-4xl font-black text-rose-950 mt-2 font-mono tracking-tight">
-                  TOKEN #{verificationResult.order.token}
+                  TOKEN #{formatTokenNumber(verificationResult.order.token)}
                 </h3>
                 <p className="text-sm sm:text-base font-bold text-rose-800 mt-0.5">
                   {verificationResult.order.name} • {verificationResult.order.dept}
@@ -830,7 +830,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                     >
                       <div className="flex items-center space-x-2.5">
                         <span className="font-mono text-xs font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200">
-                          #{o.token}
+                          #{formatTokenNumber(o.token)}
                         </span>
                         <div>
                           <div className="text-xs font-bold text-slate-900 group-hover:text-emerald-800">
@@ -847,7 +847,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                         <button
                           type="button"
                           onClick={(e) => handleResetToken(e, o)}
-                          title={`Reset & cancel Token #${o.token} (printer error)`}
+                          title={`Reset & cancel Token #${formatTokenNumber(o.token)} (printer error)`}
                           className="text-[10px] font-bold text-rose-700 hover:text-white bg-rose-50 hover:bg-rose-600 px-2 py-1 rounded-lg border border-rose-200 transition-colors flex items-center gap-1 cursor-pointer shadow-2xs active:scale-95"
                         >
                           <RotateCcw className="w-3 h-3" />
@@ -880,7 +880,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                   type="text"
                   value={manualInput}
                   onChange={(e) => setManualInput(e.target.value)}
-                  placeholder="Scan or type token (e.g. 149 or ORD-...)"
+                  placeholder="Scan or type token (e.g. 001 or ORD-...)"
                   className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white text-slate-900"
                 />
                 <button
@@ -932,7 +932,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                       .map((o) => (
                       <tr key={o.id} className="hover:bg-slate-50 transition-colors">
                         <td className="p-2.5 font-mono font-bold text-slate-900">
-                          #{o.token}
+                          #{formatTokenNumber(o.token)}
                         </td>
                         <td className="p-2.5">
                           <div className="font-bold text-slate-900">{o.name}</div>

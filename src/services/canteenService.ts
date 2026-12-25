@@ -126,6 +126,22 @@ export const isStaleDummyDescription = (desc?: string): boolean => {
   );
 };
 
+export function formatTokenNumber(token: number | string | undefined | null): string {
+  const n = Math.floor(Number(token) || 0);
+  if (n <= 0) return '001';
+  const wrapped = ((((n - 1) % 999) + 999) % 999) + 1;
+  return String(wrapped).padStart(3, '0');
+}
+
+function getIstDateStr(dateObj: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(dateObj);
+}
+
 class CanteenService {
   private employees: Employee[] = [];
   private fingerprints: FingerprintRecord[] = [];
@@ -134,7 +150,7 @@ class CanteenService {
   private transportUnits: TransportUnit[] = [...DEFAULT_TRANSPORT_UNITS];
   private foodTransports: FoodTransportRecord[] = [];
   private feedbacks: MealFeedback[] = [];
-  private tokenSeq: number = 101;
+  private tokenSeq: number = 1;
   private isLoaded: boolean = false;
 
   constructor() {
@@ -206,7 +222,7 @@ class CanteenService {
       }
 
       this.orders = [];
-      this.tokenSeq = 101;
+      this.tokenSeq = 1;
       this.foodTransports = [];
       this.feedbacks = [];
 
@@ -287,7 +303,7 @@ class CanteenService {
 
   private seedDefaultOrders() {
     this.orders = [];
-    this.tokenSeq = 101;
+    this.tokenSeq = 1;
     this.saveLocal();
   }
 
@@ -398,14 +414,14 @@ class CanteenService {
     if (this.ordersTodayPromise) return this.ordersTodayPromise;
     this.ordersTodayPromise = (async () => {
       try {
-        const today = new Date().toISOString().slice(0, 10);
+        const today = this.getTodayDateString();
         // Fetch all recent orders (no date filter) so all unclaimed PRINTED slips appear in Counter View
         const remoteOrders = await apiClient.getOrders(1000);
         if (Array.isArray(remoteOrders)) {
           this.orders = [...remoteOrders].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
           const todayTokens = this.orders.filter((o) => o.dateStr === today).map((o) => o.token);
           const maxTodayToken = todayTokens.length > 0 ? Math.max(...todayTokens) : 0;
-          this.tokenSeq = maxTodayToken >= 999 ? 1 : maxTodayToken + 1;
+          this.tokenSeq = maxTodayToken <= 0 ? 1 : (maxTodayToken >= 999 ? 1 : maxTodayToken + 1);
         }
       } finally {
         this.ordersTodayPromise = null;
@@ -644,7 +660,7 @@ class CanteenService {
   }
 
   public getTodayDateString(): string {
-    return new Date().toISOString().slice(0, 10);
+    return getIstDateStr();
   }
 
   public getEmployeeMealTokensCountToday(userId: string, meal: MealSlotName): number {
@@ -720,10 +736,10 @@ class CanteenService {
     const resolvedRate =
       rate !== undefined && rate !== null ? rate : (configuredSlot?.rate ?? configuredSlot?.cost ?? 40);
 
-    const createdOrders: Order[] = [];
+    const pendingOrders: Order[] = [];
     const now = new Date();
     const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const dateStr = now.toISOString().slice(0, 10);
+    const dateStr = this.getTodayDateString();
 
     for (let i = 0; i < count; i++) {
       const tokenNo = ((this.tokenSeq - 1) % 999) + 1;
@@ -733,7 +749,7 @@ class CanteenService {
       const numPart = String(tokenNo).padStart(3, '0');
       const orderUuid = `ORD-${timePart}${randPart}-${numPart}`;
 
-      const newOrder: Order = {
+      pendingOrders.push({
         id: orderUuid.toLowerCase(),
         token: tokenNo,
         orderUuid,
@@ -750,22 +766,28 @@ class CanteenService {
         servedAt: null,
         timestamp: now.getTime() + i,
         dateStr,
-      };
-
-      createdOrders.push(newOrder);
-      this.orders.unshift(newOrder);
+      });
     }
 
-    this.saveLocal();
-
-    // Async sync to MongoDB backend
+    // Use authoritative server-assigned token numbers (atomic DailyCounter #001..#999 across all kiosks)
+    let finalOrders: Order[] = pendingOrders;
     try {
-      await apiClient.createOrdersBatch(createdOrders);
+      const savedOrders = await apiClient.createOrdersBatch(pendingOrders);
+      if (Array.isArray(savedOrders) && savedOrders.length > 0) {
+        finalOrders = savedOrders;
+        const lastSavedToken = savedOrders[savedOrders.length - 1]?.token || 1;
+        this.tokenSeq = lastSavedToken >= 999 ? 1 : lastSavedToken + 1;
+      }
     } catch (e) {
       console.warn('Backend createOrdersBatch warning:', e);
     }
 
-    return createdOrders;
+    for (const ord of finalOrders) {
+      this.orders.unshift(ord);
+    }
+    this.saveLocal();
+
+    return finalOrders;
   }
 
   public async createOrder(
@@ -785,12 +807,25 @@ class CanteenService {
       return { type: 'INVALID_TOKEN', message: 'Empty scan payload' };
     }
 
-    const order = this.orders.find(
+    const qUpper = query.toUpperCase();
+    const numericMatch = qUpper.match(/^#?0*(\d{1,3})$/);
+    const numericToken = numericMatch ? parseInt(numericMatch[1], 10) : null;
+    const today = this.getTodayDateString();
+
+    let order = this.orders.find(
       (o) =>
-        o.orderUuid.toUpperCase() === query.toUpperCase() ||
-        String(o.token) === query ||
-        query.toUpperCase().includes(o.orderUuid.toUpperCase())
+        o.orderUuid.toUpperCase() === qUpper ||
+        qUpper.includes(o.orderUuid.toUpperCase())
     );
+
+    if (!order && numericToken !== null) {
+      // Prefer today's PRINTED slip, then today's newest slip, then most recent slip matching that token number
+      order =
+        this.orders.find((o) => o.dateStr === today && o.token === numericToken && o.status === 'PRINTED') ||
+        this.orders.find((o) => o.dateStr === today && o.token === numericToken) ||
+        this.orders.find((o) => o.token === numericToken && o.status === 'PRINTED') ||
+        this.orders.find((o) => o.token === numericToken);
+    }
 
     if (!order) {
       return {
@@ -830,9 +865,15 @@ class CanteenService {
   }
 
   public async resetOrder(orderUuidOrId: string): Promise<boolean> {
-    const target = this.orders.find(
-      (o) => o.orderUuid === orderUuidOrId || o.id === orderUuidOrId || String(o.token) === orderUuidOrId
-    );
+    const clean = orderUuidOrId.trim().replace(/^#/, '');
+    const numericToken = /^\d{1,3}$/.test(clean) ? parseInt(clean, 10) : null;
+    const today = this.getTodayDateString();
+    const target =
+      this.orders.find((o) => o.orderUuid === orderUuidOrId || o.id === orderUuidOrId) ||
+      (numericToken !== null
+        ? this.orders.find((o) => o.dateStr === today && o.token === numericToken) ||
+          this.orders.find((o) => o.token === numericToken)
+        : undefined);
     if (!target) return false;
 
     this.orders = this.orders.filter(
@@ -854,10 +895,11 @@ class CanteenService {
     if (rushEmployees.length === 0) return;
 
     const now = new Date();
-    const dateStr = now.toISOString().slice(0, 10);
+    const dateStr = this.getTodayDateString();
 
     rushEmployees.forEach((emp, i) => {
-      const token = this.tokenSeq++;
+      const token = ((this.tokenSeq - 1) % 999) + 1;
+      this.tokenSeq = token >= 999 ? 1 : token + 1;
       const timeMs = now.getTime() - (rushEmployees.length - i) * 25000;
       const timeDate = new Date(timeMs);
       const isServed = i < 3;

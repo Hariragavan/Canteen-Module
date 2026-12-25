@@ -10,7 +10,7 @@ const DailyCounterSchema = new mongoose.Schema(
     },
     lastToken: {
       type: Number,
-      default: 100,
+      default: 0,
     },
   },
   {

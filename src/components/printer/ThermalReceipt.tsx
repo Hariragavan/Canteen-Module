@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import type { Order } from '../../types';
-import { canteenService } from '../../services/canteenService';
+import { canteenService, formatTokenNumber } from '../../services/canteenService';
 import { Printer, CheckCircle2 } from 'lucide-react';
 
 import { ESSLEE_LOGO_BASE64 } from '../../assets/logoBase64';
@@ -140,7 +140,7 @@ const ThermalSlipContent: React.FC<{
       {/* Spanning Info Below Columns: Token #, Name, ID & Time/Date */}
       <div className="w-full mt-1 text-left">
         <div className="text-[20px] font-black text-black leading-tight tracking-tight">
-          Token # {String(ord.token).padStart(3, '0')}
+          Token # {formatTokenNumber(ord.token)}
         </div>
 
         <div className="text-xs font-bold text-black mt-0.5 leading-tight truncate">
@@ -332,7 +332,7 @@ export const ThermalReceipt = React.forwardRef<ThermalReceiptHandle, ThermalRece
                   onClick={() => printSingleSlip(ord)}
                   className="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded text-[10px] font-bold border border-slate-300 transition-all cursor-pointer"
                 >
-                  Print Slip #{ord.token}
+                  Print Slip #{formatTokenNumber(ord.token)}
                 </button>
               </div>
             )}

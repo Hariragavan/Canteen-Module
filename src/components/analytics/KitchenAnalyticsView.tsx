@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import type { Order, PersonSpendingRow } from '../../types';
-import { canteenService } from '../../services/canteenService';
+import { canteenService, formatTokenNumber } from '../../services/canteenService';
 import { apiClient } from '../../services/apiClient';
 import { SectionSkeleton } from '../common/SectionSkeleton';
 import {
@@ -258,6 +258,7 @@ export const KitchenAnalyticsView: React.FC = () => {
         o.name.toLowerCase().includes(q) ||
         o.userId.toLowerCase().includes(q) ||
         String(o.token).includes(q) ||
+        formatTokenNumber(o.token).includes(q.replace(/^#/, '')) ||
         o.orderUuid.toLowerCase().includes(q);
 
       const matchDept =
@@ -791,7 +792,7 @@ export const KitchenAnalyticsView: React.FC = () => {
                             {formatTimeWithDate(o.servedAt, o.dateStr)}
                           </td>
                           <td className="p-3 font-mono font-bold text-slate-900 text-center whitespace-nowrap">
-                            #{o.token}
+                            #{formatTokenNumber(o.token)}
                           </td>
                         </tr>
                       );

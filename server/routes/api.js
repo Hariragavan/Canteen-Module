@@ -242,6 +242,33 @@ router.get('/orders', async (req, res) => {
   }
 });
 
+function getIstDateString(dateObj = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(dateObj);
+}
+
+function wrapTokenNumber(rawNum) {
+  const n = Math.floor(Number(rawNum) || 1);
+  return ((((n - 1) % 999) + 999) % 999) + 1;
+}
+
+function syncOrderUuidTokenSuffix(orderUuid, tokenNo) {
+  const padded = String(tokenNo).padStart(3, '0');
+  if (!orderUuid || typeof orderUuid !== 'string') {
+    const timePart = Date.now().toString(36).toUpperCase().slice(-5).padStart(5, '0');
+    const randPart = Math.random().toString(36).substring(2, 4).toUpperCase().padStart(2, '0');
+    return `ORD-${timePart}${randPart}-${padded}`;
+  }
+  if (/-\d{1,4}$/.test(orderUuid)) {
+    return orderUuid.replace(/-\d{1,4}$/, `-${padded}`);
+  }
+  return orderUuid;
+}
+
 router.post('/orders/batch', async (req, res) => {
   try {
     const { orders } = req.body;
@@ -249,33 +276,41 @@ router.post('/orders/batch', async (req, res) => {
       return res.status(400).json({ error: 'Orders array is required.' });
     }
 
-    // Atomic increment for daily token numbers if needed
-    const today = new Date().toISOString().slice(0, 10);
-    const counter = await DailyCounter.findOneAndUpdate(
-      { counterDate: today },
-      { $inc: { lastToken: orders.length } },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-
-    let startToken = counter.lastToken - orders.length + 1;
-
-    const docsToInsert = orders.map((ord, idx) => ({
-      ...ord,
-      token: ((ord.token || (startToken + idx)) - 1) % 999 + 1,
-      status: ord.status || 'PRINTED',
-      timestamp: ord.timestamp || Date.now(),
-      dateStr: ord.dateStr || today,
-    }));
-
-    // Prevent duplicate orderUuid insertion
-    const uuids = docsToInsert.map((d) => d.orderUuid).filter(Boolean);
+    // Deduplicate idempotent retries BEFORE incrementing DailyCounter so no token numbers are skipped
+    const uuids = orders.map((o) => o?.orderUuid).filter(Boolean);
     const existing = uuids.length > 0
       ? await Order.find({ orderUuid: { $in: uuids } }).select('orderUuid').lean()
       : [];
     const existingSet = new Set(existing.map((e) => e.orderUuid));
-    const uniqueDocs = docsToInsert.filter((d) => !d.orderUuid || !existingSet.has(d.orderUuid));
+    const uniqueIncoming = orders.filter((o) => !o?.orderUuid || !existingSet.has(o.orderUuid));
 
-    const inserted = uniqueDocs.length > 0 ? await Order.insertMany(uniqueDocs) : [];
+    if (uniqueIncoming.length === 0) {
+      return res.status(201).json([]);
+    }
+
+    // Atomic server-side daily token counter (#001..#999, wraps to #001, resets at midnight IST)
+    const today = getIstDateString();
+    const counter = await DailyCounter.findOneAndUpdate(
+      { counterDate: today },
+      { $inc: { lastToken: uniqueIncoming.length } },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+
+    const startToken = counter.lastToken - uniqueIncoming.length + 1;
+
+    const docsToInsert = uniqueIncoming.map((ord, idx) => {
+      const assignedToken = wrapTokenNumber(startToken + idx);
+      return {
+        ...ord,
+        token: assignedToken,
+        orderUuid: syncOrderUuidTokenSuffix(ord.orderUuid, assignedToken),
+        status: ord.status || 'PRINTED',
+        timestamp: ord.timestamp || Date.now() + idx,
+        dateStr: ord.dateStr || today,
+      };
+    });
+
+    const inserted = await Order.insertMany(docsToInsert);
     res.status(201).json(inserted);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1797,12 +1832,14 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
 
     let createdOrders = [];
     if (autoCreateOrder) {
+      const orderQty = Math.max(1, Number(qty || 1));
+      const todayIst = getIstDateString();
       const counter = await DailyCounter.findOneAndUpdate(
-        { dateStr: today },
-        { $inc: { seq: Number(qty || 1) } },
+        { counterDate: todayIst },
+        { $inc: { lastToken: orderQty } },
         { upsert: true, new: true, setDefaultsOnInsert: true }
       );
-      const startToken = counter.seq - Number(qty || 1) + 1;
+      const startToken = counter.lastToken - orderQty + 1;
       const now = new Date();
       const issuedAt = now.toLocaleTimeString('en-IN', {
         timeZone: 'Asia/Kolkata',
@@ -1810,10 +1847,12 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
         minute: '2-digit',
         hour12: false,
       });
-      for (let i = 0; i < Number(qty || 1); i++) {
+      for (let i = 0; i < orderQty; i++) {
+        const tokenNo = wrapTokenNumber(startToken + i);
+        const paddedToken = String(tokenNo).padStart(3, '0');
         const orderDoc = await Order.create({
-          token: startToken + i,
-          orderUuid: `TK-${today.replace(/-/g, '')}-${startToken + i}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+          token: tokenNo,
+          orderUuid: `TK-${todayIst.replace(/-/g, '')}-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${paddedToken}`,
           userId: emp.id,
           name: emp.name,
           dept: emp.dept,
@@ -1824,8 +1863,8 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
           qty: 1,
           status: 'PRINTED',
           issuedAt,
-          timestamp: Date.now(),
-          dateStr: today,
+          timestamp: Date.now() + i,
+          dateStr: todayIst,
         });
         createdOrders.push(orderDoc);
       }
