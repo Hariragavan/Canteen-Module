@@ -52,7 +52,7 @@ ChartJS.register(
 
 export const KitchenAnalyticsView: React.FC = () => {
   const [orders, setOrders] = useState<Order[]>([]);
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = canteenService.getTodayDateString();
   const [fromDate, setFromDate] = useState<string>(todayStr);
   const [toDate, setToDate] = useState<string>(todayStr);
 
@@ -89,7 +89,7 @@ export const KitchenAnalyticsView: React.FC = () => {
     let active = true;
     setIsLoadingAnalytics(true);
     canteenService
-      .syncOrdersByDateRange(fromDate || undefined, toDate || undefined, 1000)
+      .syncOrdersByDateRange(fromDate || undefined, toDate || undefined, 0)
       .catch(() => {})
       .finally(() => {
         if (active) {
@@ -115,20 +115,92 @@ export const KitchenAnalyticsView: React.FC = () => {
     });
   }, [orders, fromDate, toDate]);
 
-  // Compute KPI metrics for selected date range
-  const totalIssued = dateOrders.length;
-  const totalServed = dateOrders.filter((o) => o.status === 'SERVED').length;
+  // Filtered orders table (Operations Ledger)
+  const filteredOrders = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    return dateOrders.filter((o) => {
+      const matchQuery =
+        !q ||
+        o.name.toLowerCase().includes(q) ||
+        o.userId.toLowerCase().includes(q) ||
+        String(o.token).includes(q) ||
+        formatTokenNumber(o.token).includes(q.replace(/^#/, '')) ||
+        o.orderUuid.toLowerCase().includes(q);
+
+      const matchDept =
+        selectedDept === 'ALL' ||
+        (selectedDept === 'Staff'
+          ? (o.dept || '').trim().toLowerCase() === 'staff'
+          : selectedDept === 'Worker'
+          ? (o.dept || '').trim().toLowerCase() !== 'staff'
+          : o.dept
+          ? o.dept.trim().toLowerCase() === selectedDept.toLowerCase()
+          : false);
+      const orderUnit = employeeUnitMap.get(o.userId.toUpperCase()) || 'Unit-1';
+      const matchUnit = selectedUnit === 'ALL' || orderUnit === selectedUnit;
+      const matchMeal =
+        selectedMeal === 'ALL' ||
+        o.meal === selectedMeal ||
+        (selectedMeal === 'Tiffin' && (o.meal === 'Tiffin' || o.meal === 'Breakfast')) ||
+        (selectedMeal === 'Tea/Snacks' &&
+          (o.meal === 'Tea/Snacks' ||
+            (o.meal as string) === 'Tea' ||
+            o.meal === 'Snacks' ||
+            o.meal === 'Tea or Coffee'));
+      const matchStatus = selectedStatus === 'ALL' || o.status === selectedStatus;
+
+      return matchQuery && matchDept && matchUnit && matchMeal && matchStatus;
+    });
+  }, [dateOrders, searchQuery, selectedDept, selectedUnit, selectedMeal, selectedStatus, employeeUnitMap]);
+
+  // Orders matching the active Spending Reports filters (so top KPI cards follow active tab filters)
+  const filteredSpendingOrders = useMemo(() => {
+    const q = workerSearchQuery.toLowerCase().trim();
+    return dateOrders.filter((o) => {
+      const matchQ =
+        !q ||
+        o.name.toLowerCase().includes(q) ||
+        o.userId.toLowerCase().includes(q) ||
+        (o.dept || '').toLowerCase().includes(q);
+      const matchDept =
+        workerDeptFilter === 'ALL' ||
+        (workerDeptFilter === 'Staff'
+          ? (o.dept || '').trim().toLowerCase() === 'staff'
+          : workerDeptFilter === 'Worker'
+          ? (o.dept || '').trim().toLowerCase() !== 'staff'
+          : (o.dept || '').trim().toLowerCase() === workerDeptFilter.toLowerCase());
+      const orderUnit = employeeUnitMap.get(o.userId.toUpperCase()) || 'Unit-1';
+      const matchUnit = workerUnitFilter === 'ALL' || orderUnit === workerUnitFilter;
+      return matchQ && matchDept && matchUnit;
+    });
+  }, [dateOrders, workerSearchQuery, workerDeptFilter, workerUnitFilter, employeeUnitMap]);
+
+  const activeKpiOrders = activeTab === 'operations' ? filteredOrders : filteredSpendingOrders;
+  const hasActiveKpiFilters =
+    activeTab === 'operations'
+      ? Boolean(
+          searchQuery.trim() ||
+            selectedDept !== 'ALL' ||
+            selectedUnit !== 'ALL' ||
+            selectedMeal !== 'ALL' ||
+            selectedStatus !== 'ALL'
+        )
+      : Boolean(workerSearchQuery.trim() || workerDeptFilter !== 'ALL' || workerUnitFilter !== 'ALL');
+
+  // Compute KPI metrics reflecting active Department / Unit / Particular / Status / Search filters
+  const totalIssued = activeKpiOrders.length;
+  const totalServed = activeKpiOrders.filter((o) => o.status === 'SERVED').length;
   const inQueue = totalIssued - totalServed;
   const collectionRate = totalIssued > 0 ? Math.round((totalServed / totalIssued) * 100) : 0;
 
   // Total Revenue / Token Amount
   const totalRevenue = useMemo(() => {
-    return dateOrders.reduce((sum, o) => {
+    return activeKpiOrders.reduce((sum, o) => {
       const rate = o.rate ?? 40;
       const qty = o.qty ?? 1;
       return sum + rate * qty;
     }, 0);
-  }, [dateOrders]);
+  }, [activeKpiOrders]);
 
   // Meal counts for Donut Chart (strictly 3 canteen counter slots: Tiffin, Lunch, Tea/Snacks)
   const mealCounts = useMemo(() => {
@@ -137,7 +209,7 @@ export const KitchenAnalyticsView: React.FC = () => {
       Lunch: 0,
       'Tea/Snacks': 0,
     };
-    dateOrders.forEach((o) => {
+    activeKpiOrders.forEach((o) => {
       const lower = (o.meal || '').toLowerCase();
       if (lower.includes('tiffin') || lower.includes('breakfast')) {
         counts.Tiffin = (counts.Tiffin || 0) + 1;
@@ -148,7 +220,7 @@ export const KitchenAnalyticsView: React.FC = () => {
       }
     });
     return counts;
-  }, [dateOrders]);
+  }, [activeKpiOrders]);
 
   // Donut Chart Data & Options (3 Slots: Tiffin, Lunch, Tea/Snacks)
   const doughnutData = {
@@ -200,7 +272,7 @@ export const KitchenAnalyticsView: React.FC = () => {
     ];
     const counts = new Array(hours.length).fill(0);
 
-    dateOrders.forEach((o) => {
+    activeKpiOrders.forEach((o) => {
       if (o.issuedAt) {
         const parts = o.issuedAt.split(':');
         const h = parseInt(parts[0], 10);
@@ -228,7 +300,7 @@ export const KitchenAnalyticsView: React.FC = () => {
         },
       ],
     };
-  }, [dateOrders]);
+  }, [activeKpiOrders]);
 
   const lineOptions = {
     responsive: true,
@@ -248,44 +320,6 @@ export const KitchenAnalyticsView: React.FC = () => {
       },
     },
   };
-
-  // Filtered orders table (Operations Ledger)
-  const filteredOrders = useMemo(() => {
-    const q = searchQuery.toLowerCase().trim();
-    return dateOrders.filter((o) => {
-      const matchQuery =
-        !q ||
-        o.name.toLowerCase().includes(q) ||
-        o.userId.toLowerCase().includes(q) ||
-        String(o.token).includes(q) ||
-        formatTokenNumber(o.token).includes(q.replace(/^#/, '')) ||
-        o.orderUuid.toLowerCase().includes(q);
-
-      const matchDept =
-        selectedDept === 'ALL' ||
-        (selectedDept === 'Staff'
-          ? (o.dept || '').trim().toLowerCase() === 'staff'
-          : selectedDept === 'Worker'
-          ? (o.dept || '').trim().toLowerCase() !== 'staff'
-          : o.dept
-          ? o.dept.trim().toLowerCase() === selectedDept.toLowerCase()
-          : false);
-      const orderUnit = employeeUnitMap.get(o.userId.toUpperCase()) || 'Unit-1';
-      const matchUnit = selectedUnit === 'ALL' || orderUnit === selectedUnit;
-      const matchMeal =
-        selectedMeal === 'ALL' ||
-        o.meal === selectedMeal ||
-        (selectedMeal === 'Tiffin' && (o.meal === 'Tiffin' || o.meal === 'Breakfast')) ||
-        (selectedMeal === 'Tea/Snacks' &&
-          (o.meal === 'Tea/Snacks' ||
-            (o.meal as string) === 'Tea' ||
-            o.meal === 'Snacks' ||
-            o.meal === 'Tea or Coffee'));
-      const matchStatus = selectedStatus === 'ALL' || o.status === selectedStatus;
-
-      return matchQuery && matchDept && matchUnit && matchMeal && matchStatus;
-    });
-  }, [dateOrders, searchQuery, selectedDept, selectedUnit, selectedMeal, selectedStatus, employeeUnitMap]);
 
   // Compute Worker-Wise Spending Rows for the selected date range
   const allWorkerRows = useMemo(() => {
@@ -545,10 +579,18 @@ export const KitchenAnalyticsView: React.FC = () => {
             <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">
               Total Tokens Issued
             </p>
-            <h3 className="text-3xl font-black text-slate-900 mt-1 font-mono">{totalIssued}</h3>
+            <h3 className="text-3xl font-black text-slate-900 mt-1 font-mono">
+              {totalIssued.toLocaleString()}
+            </h3>
             <p className="text-[11px] text-emerald-700 font-semibold mt-1 flex items-center gap-1">
               <TrendingUp className="w-3 h-3" />
-              <span>{fromDate === toDate ? fromDate : `${fromDate || 'Start'} → ${toDate}`}</span>
+              <span>
+                {hasActiveKpiFilters
+                  ? `Filtered (of ${dateOrders.length.toLocaleString()})`
+                  : fromDate === toDate
+                  ? fromDate
+                  : `${fromDate || 'Start'} → ${toDate}`}
+              </span>
             </p>
           </div>
           <div className="p-3 bg-emerald-50 text-emerald-600 rounded-2xl border border-emerald-200">
@@ -562,7 +604,9 @@ export const KitchenAnalyticsView: React.FC = () => {
             <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">
               Particulars Served
             </p>
-            <h3 className="text-3xl font-black text-emerald-700 mt-1 font-mono">{totalServed}</h3>
+            <h3 className="text-3xl font-black text-emerald-700 mt-1 font-mono">
+              {totalServed.toLocaleString()}
+            </h3>
             <p className="text-[11px] text-slate-500 mt-1 font-medium">
               <strong className="text-emerald-700 font-bold">{collectionRate}%</strong> collection rate
             </p>
@@ -578,7 +622,9 @@ export const KitchenAnalyticsView: React.FC = () => {
             <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">
               Active In Queue
             </p>
-            <h3 className="text-3xl font-black text-amber-600 mt-1 font-mono">{inQueue}</h3>
+            <h3 className="text-3xl font-black text-amber-600 mt-1 font-mono">
+              {inQueue.toLocaleString()}
+            </h3>
             <p className="text-[11px] text-amber-700 font-medium mt-1">Waiting at pickup counter</p>
           </div>
           <div className="p-3 bg-amber-50 text-amber-600 rounded-2xl border border-amber-200">

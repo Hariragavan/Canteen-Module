@@ -414,14 +414,13 @@ class CanteenService {
     if (this.ordersTodayPromise) return this.ordersTodayPromise;
     this.ordersTodayPromise = (async () => {
       try {
-        const today = this.getTodayDateString();
         // Fetch all recent orders (no date filter) so all unclaimed PRINTED slips appear in Counter View
         const remoteOrders = await apiClient.getOrders(1000);
         if (Array.isArray(remoteOrders)) {
           this.orders = [...remoteOrders].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-          const todayTokens = this.orders.filter((o) => o.dateStr === today).map((o) => o.token);
-          const maxTodayToken = todayTokens.length > 0 ? Math.max(...todayTokens) : 0;
-          this.tokenSeq = maxTodayToken <= 0 ? 1 : (maxTodayToken >= 999 ? 1 : maxTodayToken + 1);
+          // Continuous rolling sequence (#001..#999) based on latest issued order — does not reset daily
+          const latestToken = Number(this.orders[0]?.token || 0);
+          this.tokenSeq = latestToken <= 0 ? 1 : (latestToken >= 999 ? 1 : latestToken + 1);
         }
       } finally {
         this.ordersTodayPromise = null;
@@ -430,7 +429,7 @@ class CanteenService {
     return this.ordersTodayPromise;
   }
 
-  public async syncOrdersByDateRange(from?: string, to?: string, limit = 1000): Promise<void> {
+  public async syncOrdersByDateRange(from?: string, to?: string, limit = 0): Promise<void> {
     const remoteOrders = await apiClient.getOrders(limit, { from, to });
     if (Array.isArray(remoteOrders)) {
       this.orders = [...remoteOrders].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));

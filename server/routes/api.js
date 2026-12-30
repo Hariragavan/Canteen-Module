@@ -223,8 +223,14 @@ router.delete('/employees/:id', async (req, res) => {
 // ============================================================================
 router.get('/orders', async (req, res) => {
   try {
-    const rawLimit = parseInt(req.query.limit, 10);
-    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 3000) : 500;
+    const rawLimit = String(req.query.limit ?? '').trim().toLowerCase();
+    const isUnlimited = rawLimit === '0' || rawLimit === 'all';
+    const parsedLimit = parseInt(rawLimit, 10);
+    const limit = isUnlimited
+      ? 50000
+      : Number.isFinite(parsedLimit) && parsedLimit > 0
+      ? Math.min(parsedLimit, 50000)
+      : 500;
     const filter = {};
     if (req.query.date && req.query.includePrinted === '1') {
       filter.$or = [{ dateStr: String(req.query.date) }, { status: 'PRINTED' }];
@@ -269,6 +275,41 @@ function syncOrderUuidTokenSuffix(orderUuid, tokenNo) {
   return orderUuid;
 }
 
+const GLOBAL_TOKEN_COUNTER_KEY = 'GLOBAL_ROLLING_999';
+let globalCounterSeeded = false;
+
+async function allocateNextTokens(count) {
+  const safeCount = Math.max(1, Math.floor(Number(count) || 1));
+
+  // One-time safe seed from the latest issued order so switching from daily counters continues seamlessly
+  if (!globalCounterSeeded) {
+    const existing = await DailyCounter.findOne({ counterDate: GLOBAL_TOKEN_COUNTER_KEY }).lean();
+    if (!existing) {
+      const latestOrder = await Order.findOne({}, { token: 1 }).sort({ timestamp: -1 }).lean();
+      const seedVal = latestOrder && Number(latestOrder.token) > 0 ? Math.floor(Number(latestOrder.token)) : 0;
+      try {
+        await DailyCounter.updateOne(
+          { counterDate: GLOBAL_TOKEN_COUNTER_KEY },
+          { $setOnInsert: { counterDate: GLOBAL_TOKEN_COUNTER_KEY, lastToken: seedVal } },
+          { upsert: true }
+        );
+      } catch {
+        // Concurrent insert won the race — safe to proceed to atomic $inc
+      }
+    }
+    globalCounterSeeded = true;
+  }
+
+  const counter = await DailyCounter.findOneAndUpdate(
+    { counterDate: GLOBAL_TOKEN_COUNTER_KEY },
+    { $inc: { lastToken: safeCount } },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
+  );
+
+  const startToken = counter.lastToken - safeCount + 1;
+  return Array.from({ length: safeCount }, (_, idx) => wrapTokenNumber(startToken + idx));
+}
+
 router.post('/orders/batch', async (req, res) => {
   try {
     const { orders } = req.body;
@@ -276,7 +317,7 @@ router.post('/orders/batch', async (req, res) => {
       return res.status(400).json({ error: 'Orders array is required.' });
     }
 
-    // Deduplicate idempotent retries BEFORE incrementing DailyCounter so no token numbers are skipped
+    // Deduplicate idempotent retries BEFORE incrementing counter so no token numbers are skipped
     const uuids = orders.map((o) => o?.orderUuid).filter(Boolean);
     const existing = uuids.length > 0
       ? await Order.find({ orderUuid: { $in: uuids } }).select('orderUuid').lean()
@@ -288,18 +329,12 @@ router.post('/orders/batch', async (req, res) => {
       return res.status(201).json([]);
     }
 
-    // Atomic server-side daily token counter (#001..#999, wraps to #001, resets at midnight IST)
+    // Atomic continuous server-side token counter (#001..#999, only resets after #999 — never resets daily)
     const today = getIstDateString();
-    const counter = await DailyCounter.findOneAndUpdate(
-      { counterDate: today },
-      { $inc: { lastToken: uniqueIncoming.length } },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-
-    const startToken = counter.lastToken - uniqueIncoming.length + 1;
+    const assignedTokens = await allocateNextTokens(uniqueIncoming.length);
 
     const docsToInsert = uniqueIncoming.map((ord, idx) => {
-      const assignedToken = wrapTokenNumber(startToken + idx);
+      const assignedToken = assignedTokens[idx];
       return {
         ...ord,
         token: assignedToken,
@@ -1834,12 +1869,7 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
     if (autoCreateOrder) {
       const orderQty = Math.max(1, Number(qty || 1));
       const todayIst = getIstDateString();
-      const counter = await DailyCounter.findOneAndUpdate(
-        { counterDate: todayIst },
-        { $inc: { lastToken: orderQty } },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
-      );
-      const startToken = counter.lastToken - orderQty + 1;
+      const assignedTokens = await allocateNextTokens(orderQty);
       const now = new Date();
       const issuedAt = now.toLocaleTimeString('en-IN', {
         timeZone: 'Asia/Kolkata',
@@ -1848,7 +1878,7 @@ router.post('/fingerprint/scan-meal', async (req, res) => {
         hour12: false,
       });
       for (let i = 0; i < orderQty; i++) {
-        const tokenNo = wrapTokenNumber(startToken + i);
+        const tokenNo = assignedTokens[i];
         const paddedToken = String(tokenNo).padStart(3, '0');
         const orderDoc = await Order.create({
           token: tokenNo,

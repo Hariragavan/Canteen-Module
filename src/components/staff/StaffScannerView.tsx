@@ -894,9 +894,9 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
 
           </div>
 
-          {/* Right: Today's Dispense Feed Table */}
-          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          {/* Right: Served Tokens Feed Table (Frozen container with internal scroll) */}
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
               <div className="flex items-center space-x-2">
                 <Utensils className="w-4 h-4 text-emerald-600" />
                 <h4 className="font-bold text-slate-900 text-sm">Served Tokens</h4>
@@ -907,16 +907,16 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
               </span>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-slate-700 mt-2">
-                <thead className="text-slate-500 uppercase bg-slate-50 font-mono text-[10px]">
+            <div className="overflow-x-auto overflow-y-auto max-h-[380px] mt-2 pr-1">
+              <table className="w-full text-left text-xs text-slate-700">
+                <thead className="text-slate-500 uppercase bg-slate-50 font-mono text-[10px] sticky top-0 z-10 shadow-2xs">
                   <tr>
-                    <th className="p-2.5 rounded-l">Token</th>
-                    <th className="p-2.5">User</th>
-                    <th className="p-2.5">Particular</th>
-                    <th className="p-2.5">Status</th>
-                    <th className="p-2.5">Served Time</th>
-                    <th className="p-2.5 rounded-r text-right">Reset</th>
+                    <th className="p-2.5 rounded-l bg-slate-50">Token</th>
+                    <th className="p-2.5 bg-slate-50">User</th>
+                    <th className="p-2.5 bg-slate-50">Particular</th>
+                    <th className="p-2.5 bg-slate-50">Status</th>
+                    <th className="p-2.5 bg-slate-50">Served Time</th>
+                    <th className="p-2.5 rounded-r text-right bg-slate-50">Reset</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
@@ -929,7 +929,19 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                   ) : (
                     recentDispensed
                       .filter((o) => o.status === 'SERVED')
-                      .map((o) => (
+                      .map((o) => {
+                      const dayMonth = (() => {
+                        if (o.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(o.dateStr)) {
+                          const [, m, d] = o.dateStr.split('-');
+                          return `(${d}/${m})`;
+                        }
+                        if (o.timestamp) {
+                          const dt = new Date(o.timestamp);
+                          return `(${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')})`;
+                        }
+                        return '';
+                      })();
+                      return (
                       <tr key={o.id} className="hover:bg-slate-50 transition-colors">
                         <td className="p-2.5 font-mono font-bold text-slate-900">
                           #{formatTokenNumber(o.token)}
@@ -950,8 +962,17 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                             </span>
                           )}
                         </td>
-                        <td className="p-2.5 font-mono text-slate-600">
-                          {o.servedAt || <span className="text-amber-600 italic">In Queue</span>}
+                        <td className="p-2.5 font-mono text-slate-600 whitespace-nowrap">
+                          {o.servedAt ? (
+                            <>
+                              {o.servedAt}
+                              {dayMonth && (
+                                <span className="text-slate-500 font-semibold ml-1">{dayMonth}</span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-amber-600 italic">In Queue</span>
+                          )}
                         </td>
                         <td className="p-2.5 text-right">
                           <button
@@ -976,7 +997,8 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                           </button>
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>

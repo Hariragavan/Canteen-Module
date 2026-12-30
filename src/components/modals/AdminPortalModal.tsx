@@ -2078,13 +2078,22 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
 
               {/* Top Bar in Registered Users: Title & NEW REGISTRATION BUTTON */}
               <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center space-x-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h3 className="font-bold text-slate-900 text-base">
                     Personnel Directory
                   </h3>
                   <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                    {employees.length} Users
+                    {roleFilter !== 'ALL' || unitFilter !== 'ALL' || searchQuery.trim()
+                      ? `${filteredEmployees.length} of ${employees.length} Users`
+                      : `Total Users: ${employees.length}`}
                   </span>
+                  {(roleFilter !== 'ALL' || unitFilter !== 'ALL') && (
+                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      {[roleFilter !== 'ALL' ? roleFilter : null, unitFilter !== 'ALL' ? unitFilter : null]
+                        .filter(Boolean)
+                        .join(' • ')}
+                    </span>
+                  )}
                 </div>
 
                 {/* Prominent New Registration Button at the Top */}
