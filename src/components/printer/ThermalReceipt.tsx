@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import type { Order } from '../../types';
 import { canteenService, formatTokenNumber } from '../../services/canteenService';
@@ -23,7 +23,11 @@ const ThermalSlipContent: React.FC<{
   tamilMealName: string;
 }> = ({ ord, rateVal, formattedDate, formattedTime, tamilMealName }) => {
   return (
-    <div className="tvs-slip-page w-[268px] max-w-[268px] bg-white text-black font-sans px-1 py-0.5 print:w-[68mm] print:max-w-[68mm] print:p-0 print:mx-auto select-none border-0 shadow-none outline-none">
+    <div
+      data-order-uuid={ord.orderUuid}
+      data-token={ord.token}
+      className="tvs-slip-page w-[268px] max-w-[268px] bg-white text-black font-sans px-1 py-0.5 print:w-[68mm] print:max-w-[68mm] print:p-0 print:mx-auto select-none border-0 shadow-none outline-none"
+    >
       {/* Top 2-Column Side-by-Side Content */}
       <div className="flex items-stretch justify-between gap-1.5">
         {/* Left Column: esslee Logo, QR Code, ORD UUID */}
@@ -206,10 +210,64 @@ export const ThermalReceipt = React.forwardRef<ThermalReceiptHandle, ThermalRece
   const [activePrintOrder, setActivePrintOrder] = React.useState<Order | null>(null);
   const [isPrintingBatch, setIsPrintingBatch] = React.useState<boolean>(false);
   const [printingIndex, setPrintingIndex] = React.useState<number>(0);
+  const isPrintingRef = React.useRef<boolean>(false);
+
+  // Deduplicate by orderUuid so each unique token is only ever rendered & printed once
+  const uniqueOrdersList = React.useMemo(() => {
+    const seen = new Set<string>();
+    const out: Order[] = [];
+    for (const o of ordersList) {
+      const key = String(o?.orderUuid || o?.id || `${o?.token}-${o?.timestamp}`);
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(o);
+      }
+    }
+    return out;
+  }, [ordersList]);
+
+  // Wait until React commits and Chrome paints the exact slip inside #canteen-print-portal
+  const waitForPortalSlipReady = async (expectedUuid: string) => {
+    const deadline = Date.now() + 1200;
+    while (Date.now() < deadline) {
+      const portal = document.getElementById('canteen-print-portal');
+      const slipEl = portal?.querySelector('[data-order-uuid]');
+      const renderedUuid = slipEl?.getAttribute('data-order-uuid');
+      const hasQr = Boolean(slipEl?.querySelector('svg'));
+      if (renderedUuid === expectedUuid && hasQr) break;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    // Let Chrome flush two animation frames so QR SVG & text pixels are freshly painted before snapshotting
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
+    await new Promise((r) => setTimeout(r, 180));
+  };
+
+  // Call window.print() and wait for Chrome's afterprint event (with safety fallback for --kiosk-printing)
+  const triggerPrintAndWait = () =>
+    new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        window.removeEventListener('afterprint', finish);
+        clearTimeout(fallback);
+        resolve();
+      };
+      const fallback = setTimeout(finish, 2500);
+      window.addEventListener('afterprint', finish, { once: true });
+      try {
+        window.print();
+      } catch (err) {
+        console.warn('Print job error:', err);
+        finish();
+      }
+    });
 
   // Hook body class for print isolation
   useEffect(() => {
-    if (ordersList.length > 0 && typeof document !== 'undefined') {
+    if (uniqueOrdersList.length > 0 && typeof document !== 'undefined') {
       document.body.classList.add('has-receipt-print');
     }
     return () => {
@@ -217,60 +275,88 @@ export const ThermalReceipt = React.forwardRef<ThermalReceiptHandle, ThermalRece
         document.body.classList.remove('has-receipt-print');
       }
     };
-  }, [ordersList.length]);
+  }, [uniqueOrdersList.length]);
 
   // Print a single specific slip
   const printSingleSlip = async (ord: Order) => {
-    setActivePrintOrder(ord);
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    if (isPrintingRef.current) return;
+    isPrintingRef.current = true;
     try {
-      window.print();
-    } catch (e) {
-      console.warn('Single slip print error:', e);
+      flushSync(() => {
+        setIsPrintingBatch(true);
+        setActivePrintOrder(ord);
+      });
+      await waitForPortalSlipReady(ord.orderUuid);
+      await triggerPrintAndWait();
+      await new Promise((r) => setTimeout(r, 300));
+    } finally {
+      flushSync(() => {
+        setActivePrintOrder(null);
+        setIsPrintingBatch(false);
+      });
+      isPrintingRef.current = false;
     }
-    setTimeout(() => setActivePrintOrder(null), 1000);
   };
 
-  // Sequential Printing: Prints each slip in its own individual print job one by one
-  const printSequentially = async (listToPrint: Order[] = ordersList) => {
-    if (!listToPrint || listToPrint.length === 0) return;
-    setIsPrintingBatch(true);
-    if (onPrintingStateChange) onPrintingStateChange(true);
-
-    for (let i = 0; i < listToPrint.length; i++) {
-      setPrintingIndex(i + 1);
-      setActivePrintOrder(listToPrint[i]);
-      // Give React 250ms to render this exact single slip into #canteen-print-portal
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      try {
-        window.print();
-      } catch (err) {
-        console.warn(`Print error on slip ${i + 1}:`, err);
-      }
-      if (i < listToPrint.length - 1) {
-        // Pause between print dialogs so the printer driver queue processes each ticket
-        await new Promise((resolve) => setTimeout(resolve, 600));
+  // Sequential Printing: Synchronously mounts each unique slip once, verifies DOM, waits for afterprint
+  const printSequentially = async (listToPrint: Order[] = uniqueOrdersList) => {
+    if (isPrintingRef.current) return;
+    const deduped: Order[] = [];
+    const seen = new Set<string>();
+    for (const o of listToPrint || []) {
+      if (!o) continue;
+      const key = String(o.orderUuid || o.id || `${o.token}-${o.timestamp}`);
+      if (!seen.has(key)) {
+        seen.add(key);
+        deduped.push(o);
       }
     }
+    if (deduped.length === 0) return;
 
-    setActivePrintOrder(null);
-    setIsPrintingBatch(false);
-    setPrintingIndex(0);
-    if (onPrintingStateChange) onPrintingStateChange(false);
+    isPrintingRef.current = true;
+    flushSync(() => {
+      setIsPrintingBatch(true);
+      setPrintingIndex(0);
+    });
+    if (onPrintingStateChange) onPrintingStateChange(true);
+
+    try {
+      for (let i = 0; i < deduped.length; i++) {
+        const target = deduped[i];
+        flushSync(() => {
+          setPrintingIndex(i + 1);
+          setActivePrintOrder(target);
+        });
+        await waitForPortalSlipReady(target.orderUuid);
+        await triggerPrintAndWait();
+        if (i < deduped.length - 1) {
+          // Give the thermal printer driver spooler time to finish cutting before swapping DOM for next slip
+          await new Promise((resolve) => setTimeout(resolve, 450));
+        }
+      }
+    } finally {
+      flushSync(() => {
+        setActivePrintOrder(null);
+        setIsPrintingBatch(false);
+        setPrintingIndex(0);
+      });
+      isPrintingRef.current = false;
+      if (onPrintingStateChange) onPrintingStateChange(false);
+    }
   };
 
   React.useImperativeHandle(ref, () => ({
-    printAll: () => printSequentially(ordersList),
+    printAll: () => printSequentially(uniqueOrdersList),
     printSlip: (ord: Order) => printSingleSlip(ord),
   }));
 
-  if (ordersList.length === 0) return null;
+  if (uniqueOrdersList.length === 0) return null;
 
   const handlePrintAll = () => {
     if (onPrint) {
       onPrint();
     } else {
-      printSequentially(ordersList);
+      printSequentially(uniqueOrdersList);
     }
   };
 
@@ -322,11 +408,11 @@ export const ThermalReceipt = React.forwardRef<ThermalReceiptHandle, ThermalRece
         id="tvsSlipPrintArea"
         className="flex flex-col items-center gap-3 print:hidden max-h-[360px] overflow-y-auto p-1 w-full"
       >
-        {ordersList.map((ord, idx) => (
+        {uniqueOrdersList.map((ord, idx) => (
           <div key={`preview-wrap-${ord.id || ord.orderUuid || idx}`} className="flex flex-col items-center gap-1.5 w-full">
-            {ordersList.length > 1 && (
+            {uniqueOrdersList.length > 1 && (
               <div className="flex items-center justify-between w-[270px] px-1 text-[11px] font-mono text-slate-500 font-bold">
-                <span>Slip {idx + 1} of {ordersList.length}</span>
+                <span>Slip {idx + 1} of {uniqueOrdersList.length}</span>
                 <button
                   type="button"
                   onClick={() => printSingleSlip(ord)}
@@ -348,15 +434,15 @@ export const ThermalReceipt = React.forwardRef<ThermalReceiptHandle, ThermalRece
       </div>
 
       {/* Dedicated Portal Directly on document.body for Physical Printing */}
-      {/* CRITICAL: ONLY 1 SLIP IS RENDERED PER PRINT JOB SO IT NEVER PRINTS SIDE-BY-SIDE */}
+      {/* CRITICAL: ONLY 1 SLIP IS RENDERED PER PRINT JOB; NEVER FALL BACK TO ordersList[0] DURING A BATCH */}
       {typeof document !== 'undefined' && createPortal(
         <div id="canteen-print-portal">
           {(() => {
-            const ordToPrint = activePrintOrder || ordersList[0];
+            const ordToPrint = activePrintOrder ?? (isPrintingBatch ? null : uniqueOrdersList[0]);
             if (!ordToPrint) return null;
             return (
               <ThermalSlipContent
-                key={`portal-slip-${ordToPrint.id || ordToPrint.orderUuid}`}
+                key={`portal-slip-${ordToPrint.orderUuid || ordToPrint.id}`}
                 ord={ordToPrint}
                 rateVal={ordToPrint.rate ?? 40}
                 formattedDate={getFormattedDate(ordToPrint)}
@@ -379,9 +465,9 @@ export const ThermalReceipt = React.forwardRef<ThermalReceiptHandle, ThermalRece
           <Printer className="w-3.5 h-3.5 text-slate-600" />
           <span>
             {isPrintingBatch
-              ? `Printing Slip ${printingIndex} of ${ordersList.length}...`
-              : ordersList.length > 1
-              ? `Print All ${ordersList.length} Slips (One by One)`
+              ? `Printing Slip ${printingIndex} of ${uniqueOrdersList.length}...`
+              : uniqueOrdersList.length > 1
+              ? `Print All ${uniqueOrdersList.length} Slips (One by One)`
               : 'Physical Print (80mm)'}
           </span>
         </button>
@@ -390,8 +476,8 @@ export const ThermalReceipt = React.forwardRef<ThermalReceiptHandle, ThermalRece
       <div className="flex items-center space-x-1.5 text-xs text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200 print:hidden font-medium">
         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
         <span>
-          {ordersList.length > 1 
-            ? `${ordersList.length} Individual Slips Generated (${ordersList.length} Unique QRs • Prints One-by-One)` 
+          {uniqueOrdersList.length > 1 
+            ? `${uniqueOrdersList.length} Individual Slips Generated (${uniqueOrdersList.length} Unique QRs • Prints One-by-One)` 
             : 'Compact Thermal Slip Ready'}
         </span>
       </div>
