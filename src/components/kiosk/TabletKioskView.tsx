@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { Employee, FingerprintRecord, MealSlotConfig, MealSlotName, Order } from '../../types';
 import { canteenService, DEFAULT_MEAL_SLOTS } from '../../services/canteenService';
-import { apiClient } from '../../services/apiClient';
+import { apiClient, getApiBaseUrl } from '../../services/apiClient';
 import { soundEngine } from '../../services/soundEngine';
 import { FingerprintScannerHUD } from './FingerprintScannerHUD';
 import { FaceScannerHUD, type FaceScannerHUDHandle } from './FaceScannerHUD';
@@ -68,7 +68,7 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
     };
     window.addEventListener('suvayum_particulars_updated', syncFromStorage);
     window.addEventListener('storage', syncFromStorage);
-    fetch('/api/settings/particulars')
+    fetch(`${getApiBaseUrl()}/settings/particulars`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.particulars) {
@@ -519,7 +519,7 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
         {/* Center: Exact Suvayum Logo (True Center, Large, Transparent PNG) */}
         <div className="flex items-center justify-center select-none pointer-events-none absolute left-1/2 -translate-x-1/2">
           <img
-            src="/suvayum-logo.png"
+            src={`${import.meta.env.BASE_URL}suvayum-logo.png`}
             alt="Suvayum"
             className="h-14 sm:h-16 md:h-20 w-auto object-contain"
           />
@@ -615,19 +615,19 @@ export const TabletKioskView: React.FC<TabletKioskViewProps> = ({
                     <div className="w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] rounded-full bg-white border-2 border-[#166534] ring-2 ring-[#F97316] shadow-sm flex items-center justify-center shrink-0 sm:ml-1 overflow-hidden">
                       {slotLower.includes('tiffin') || slotLower.includes('breakfast') ? (
                         <img
-                          src="/tiffin-icon.jpg"
+                          src={`${import.meta.env.BASE_URL}tiffin-icon.jpg`}
                           alt="Tiffin"
                           className="w-full h-full object-cover scale-105"
                         />
                       ) : slotLower.includes('lunch') ? (
                         <img
-                          src="/lunch-icon.jpg"
+                          src={`${import.meta.env.BASE_URL}lunch-icon.jpg`}
                           alt="Lunch"
                           className="w-full h-full object-cover scale-105"
                         />
                       ) : (
                         <img
-                          src="/tea-snacks-icon.jpg"
+                          src={`${import.meta.env.BASE_URL}tea-snacks-icon.jpg`}
                           alt="Tea and Snacks"
                           className="w-full h-full object-cover scale-105"
                         />

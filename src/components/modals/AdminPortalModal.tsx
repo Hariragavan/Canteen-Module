@@ -48,7 +48,7 @@ import type {
   MealSlotConfig,
   MealSlotName,
 } from '../../types';
-import { apiClient } from '../../services/apiClient';
+import { apiClient, getApiBaseUrl } from '../../services/apiClient';
 import {
   faceMatcherService,
   findBestMatch,
@@ -124,12 +124,12 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
   return (
     <div
       className={`rounded-2xl border transition-all duration-200 bg-white flex flex-col justify-between overflow-hidden shadow-xs hover:shadow-md ${isComplete
-          ? 'border-emerald-300 ring-1 ring-emerald-500/20'
-          : samplesCount > 0
-            ? isEmerald
-              ? 'border-emerald-200'
-              : 'border-blue-200'
-            : 'border-slate-200'
+        ? 'border-emerald-300 ring-1 ring-emerald-500/20'
+        : samplesCount > 0
+          ? isEmerald
+            ? 'border-emerald-200'
+            : 'border-blue-200'
+          : 'border-slate-200'
         }`}
     >
       {/* Top Header */}
@@ -187,10 +187,10 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
         {/* Optical Hardware Capture Preview Pod (No Fake Animations — Only Real SDK BMP Preview) */}
         <div
           className={`relative h-44 rounded-2xl border flex items-center justify-center overflow-hidden shadow-inner ${isScanning
-              ? 'bg-blue-950/95 border-blue-500'
-              : isComplete
-                ? 'bg-slate-950 border-emerald-600/50'
-                : 'bg-slate-950 border-slate-800'
+            ? 'bg-blue-950/95 border-blue-500'
+            : isComplete
+              ? 'bg-slate-950 border-emerald-600/50'
+              : 'bg-slate-950 border-slate-800'
             }`}
         >
           <div className="relative flex flex-col items-center justify-center px-3 text-center">
@@ -237,8 +237,8 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
             {finger.quality > 0 ? (
               <span
                 className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border shadow-xs ${isEmerald
-                    ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500/40'
-                    : 'bg-blue-950/90 text-blue-300 border-blue-500/40'
+                  ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500/40'
+                  : 'bg-blue-950/90 text-blue-300 border-blue-500/40'
                   }`}
               >
                 Quality: {finger.quality}%
@@ -273,10 +273,10 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
               <div
                 key={idx}
                 className={`p-1.5 rounded-xl border text-center transition-all ${isDone
-                    ? 'bg-emerald-50/90 border-emerald-300 text-emerald-900 shadow-2xs'
-                    : isCurrent
-                      ? 'bg-amber-50 border-amber-300 text-amber-900 ring-2 ring-amber-400/30'
-                      : 'bg-slate-50 border-slate-200 text-slate-400'
+                  ? 'bg-emerald-50/90 border-emerald-300 text-emerald-900 shadow-2xs'
+                  : isCurrent
+                    ? 'bg-amber-50 border-amber-300 text-amber-900 ring-2 ring-amber-400/30'
+                    : 'bg-slate-50 border-slate-200 text-slate-400'
                   }`}
               >
                 <div className="text-[10px] font-bold">{name}</div>
@@ -302,12 +302,12 @@ const MultiSampleFingerCard: React.FC<MultiSampleFingerCardProps> = ({
           onClick={onScan}
           disabled={isScanning || isComplete}
           className={`w-full py-2.5 rounded-xl text-xs font-bold shadow-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${isScanning
-              ? 'bg-blue-600 text-white'
-              : isComplete
-                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 cursor-default font-extrabold'
-                : isEmerald
-                  ? 'bg-emerald-600 hover:bg-emerald-700 active:scale-98 text-white shadow-emerald-600/25'
-                  : 'bg-blue-600 hover:bg-blue-700 active:scale-98 text-white shadow-blue-600/25'
+            ? 'bg-blue-600 text-white'
+            : isComplete
+              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 cursor-default font-extrabold'
+              : isEmerald
+                ? 'bg-emerald-600 hover:bg-emerald-700 active:scale-98 text-white shadow-emerald-600/25'
+                : 'bg-blue-600 hover:bg-blue-700 active:scale-98 text-white shadow-blue-600/25'
             }`}
         >
           {isScanning ? (
@@ -599,10 +599,10 @@ const FaceEnrollmentCard: React.FC<FaceEnrollmentCardProps> = ({
           <div className="absolute bottom-1.5 inset-x-2 text-center pointer-events-none z-10">
             <span
               className={`text-[9.5px] font-medium font-mono px-2.5 py-0.5 rounded-md border ${isCameraOn
-                  ? 'bg-purple-950/90 text-purple-200 border-purple-500/40'
-                  : isFaceEnrolled
-                    ? 'bg-emerald-950/85 text-emerald-300 border-emerald-500/40'
-                    : 'bg-slate-950/85 text-slate-400 border-slate-800'
+                ? 'bg-purple-950/90 text-purple-200 border-purple-500/40'
+                : isFaceEnrolled
+                  ? 'bg-emerald-950/85 text-emerald-300 border-emerald-500/40'
+                  : 'bg-slate-950/85 text-slate-400 border-slate-800'
                 }`}
             >
               {isCameraOn
@@ -652,8 +652,8 @@ const FaceEnrollmentCard: React.FC<FaceEnrollmentCardProps> = ({
             onClick={handleStartCamera}
             disabled={isExtracting}
             className={`w-full py-2.5 rounded-xl text-xs font-bold shadow-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${isFaceEnrolled
-                ? 'bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-300'
-                : 'bg-purple-600 hover:bg-purple-700 text-white shadow-purple-600/25'
+              ? 'bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-300'
+              : 'bg-purple-600 hover:bg-purple-700 text-white shadow-purple-600/25'
               }`}
           >
             {isFaceEnrolled ? (
@@ -713,7 +713,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
   });
 
   useEffect(() => {
-    fetch('/api/settings/particulars')
+    fetch(`${getApiBaseUrl()}/settings/particulars`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.particulars) {
@@ -721,13 +721,13 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
           localStorage.setItem('suvayum_enabled_particulars', JSON.stringify(data.particulars));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const handleMenuDateChange = async (newDate: string) => {
     setMenuDate(newDate);
     try {
-      const res = await fetch(`/api/menu-by-date?date=${encodeURIComponent(newDate)}`);
+      const res = await fetch(`${getApiBaseUrl()}/menu-by-date?date=${encodeURIComponent(newDate)}`);
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data?.slots) && data.slots.length > 0) {
@@ -1171,7 +1171,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
       .then(() => {
         setEmployees([...canteenService.getEmployees()]);
       })
-      .catch(() => {});
+      .catch(() => { });
   };
 
   useEffect(() => {
@@ -1322,7 +1322,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
           employeeId: cleanId,
           employeeName: cleanName,
           dept: formData.dept,
-        unit: (formData as any).unit || 'Unit-1',
+          unit: (formData as any).unit || 'Unit-1',
           sensorMake: capturedSensorMeta.make,
           deviceModel: capturedSensorMeta.model,
           sensorSerialNo: capturedSensorMeta.serialNo,
@@ -1465,15 +1465,15 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         setEditingEmployee((prev) =>
           prev && String(prev.id).trim().toUpperCase() === String(emp.id).trim().toUpperCase()
             ? {
-                ...prev,
-                photo: bio.photo || prev.photo,
-                face_descriptor: bio.face_descriptor || prev.face_descriptor,
-                embedding: bio.face_descriptor || prev.embedding,
-              }
+              ...prev,
+              photo: bio.photo || prev.photo,
+              face_descriptor: bio.face_descriptor || prev.face_descriptor,
+              embedding: bio.face_descriptor || prev.embedding,
+            }
             : prev
         );
       })
-      .catch(() => {});
+      .catch(() => { });
 
     const applyFpRecord = (fp: typeof existingFp) => {
       if (!fp) return;
@@ -1560,7 +1560,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
           );
           if (loadedFp) applyFpRecord(loadedFp);
         })
-        .catch(() => {});
+        .catch(() => { });
     }
   };
 
@@ -1710,7 +1710,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
             previousEmployeeId: editingOriginalId,
             employeeName: cleanName,
             dept: editingEmployee.dept,
-        unit: editingEmployee.unit || 'Unit-1',
+            unit: editingEmployee.unit || 'Unit-1',
             mealEligible: editingEmployee.mealEligible !== false,
             sensorMake: capturedSensorMeta.make,
             deviceModel: capturedSensorMeta.model,
@@ -1937,8 +1937,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                 stopCamera();
               }}
               className={`w-full flex items-center justify-between px-3.5 py-3 rounded-2xl text-xs font-bold transition-all cursor-pointer ${activeTab === 'registered'
-                  ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                 }`}
             >
               <div className="flex items-center space-x-3">
@@ -1946,8 +1946,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                 <span>Registered Users</span>
               </div>
               <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-bold ${activeTab === 'registered'
-                  ? 'bg-emerald-700 text-emerald-100'
-                  : 'bg-slate-100 text-slate-600 border border-slate-200'
+                ? 'bg-emerald-700 text-emerald-100'
+                : 'bg-slate-100 text-slate-600 border border-slate-200'
                 }`}>
                 {employees.length}
               </span>
@@ -1962,8 +1962,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                 stopCamera();
               }}
               className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-2xl text-xs font-bold transition-all cursor-pointer ${activeTab === 'analytics'
-                  ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                 }`}
             >
               <BarChart3 className={`w-4 h-4 ${activeTab === 'analytics' ? 'text-white' : 'text-slate-500'}`} />
@@ -1979,8 +1979,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                 stopCamera();
               }}
               className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-2xl text-xs font-bold transition-all cursor-pointer ${activeTab === 'transport'
-                  ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                 }`}
             >
               <Truck className={`w-4 h-4 ${activeTab === 'transport' ? 'text-white' : 'text-slate-500'}`} />
@@ -1996,8 +1996,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                 stopCamera();
               }}
               className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-2xl text-xs font-bold transition-all cursor-pointer ${activeTab === 'feedback'
-                  ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                 }`}
             >
               <MessageSquareHeart className={`w-4 h-4 ${activeTab === 'feedback' ? 'text-white' : 'text-slate-500'}`} />
@@ -2014,8 +2014,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                 setAdminMealSlots(canteenService.getMealSlots());
               }}
               className={`w-full flex items-center space-x-3 px-3.5 py-3 rounded-2xl text-xs font-bold transition-all cursor-pointer ${activeTab === 'menu'
-                  ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                 }`}
             >
               <UtensilsCrossed className={`w-4 h-4 ${activeTab === 'menu' ? 'text-white' : 'text-slate-500'}`} />
@@ -2225,8 +2225,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                               </h4>
                               <span
                                 className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase border font-mono ${emp.role === 'Staff'
-                                    ? 'bg-purple-50 text-purple-700 border-purple-200'
-                                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                   }`}
                               >
                                 {emp.role === 'Staff' ? 'Staff' : 'Worker'}
@@ -2452,7 +2452,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                           await canteenService.updateMealSlots(updatedSlots);
                           window.dispatchEvent(new Event('suvayum_particulars_updated'));
                           try {
-                            await fetch('/api/settings/particulars', {
+                            await fetch(`${getApiBaseUrl()}/settings/particulars`, {
                               method: 'POST',
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({ particulars: enabledParticulars }),
@@ -2476,27 +2476,27 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                 {adminMealSlots
                   .filter((s) => enabledParticulars[s.name] !== false)
                   .map((s) => {
-                  const isCurrent = s.name === activeAdminSlot;
-                  return (
-                    <button
-                      key={s.name}
-                      type="button"
-                      onClick={() => setActiveAdminSlot(s.name)}
-                      className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${isCurrent
+                    const isCurrent = s.name === activeAdminSlot;
+                    return (
+                      <button
+                        key={s.name}
+                        type="button"
+                        onClick={() => setActiveAdminSlot(s.name)}
+                        className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${isCurrent
                           ? 'bg-white text-emerald-700 shadow-sm'
                           : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                    >
-                      <span>{s.emoji}</span>
-                      <span>{s.name}</span>
-                      {s.tamilDisplayName && (
-                        <span className="text-[10px] text-slate-400 font-normal">
-                          ({s.tamilDisplayName})
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+                          }`}
+                      >
+                        <span>{s.emoji}</span>
+                        <span>{s.name}</span>
+                        {s.tamilDisplayName && (
+                          <span className="text-[10px] text-slate-400 font-normal">
+                            ({s.tamilDisplayName})
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
               </div>
 
               {/* Active Slot Editor Box */}
@@ -2522,7 +2522,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                     await canteenService.updateMealSlots(adminMealSlots);
                   }
                   try {
-                    await fetch('/api/menu-by-date', {
+                    await fetch(`${getApiBaseUrl()}/menu-by-date`, {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ date: menuDate, slots: adminMealSlots }),
@@ -2723,18 +2723,18 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
               <div className="flex items-center space-x-2">
                 <span
                   className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-bold border ${hwPhase === 'initializing'
-                      ? 'bg-amber-50 text-amber-800 border-amber-200'
-                      : hwStatus.connected
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : 'bg-rose-50 text-rose-700 border-rose-200'
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : hwStatus.connected
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-50 text-rose-700 border-rose-200'
                     }`}
                 >
                   <span
                     className={`w-2 h-2 rounded-full ${hwPhase === 'initializing'
-                        ? 'bg-amber-500 animate-pulse'
-                        : hwStatus.connected
-                          ? 'bg-emerald-500 animate-pulse'
-                          : 'bg-rose-500'
+                      ? 'bg-amber-500 animate-pulse'
+                      : hwStatus.connected
+                        ? 'bg-emerald-500 animate-pulse'
+                        : 'bg-rose-500'
                       }`}
                   />
                   <span>
@@ -2908,8 +2908,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                       type="button"
                       onClick={() => setRegBiometricMode('face')}
                       className={`p-3 rounded-2xl border-2 flex items-center gap-3 text-left transition-all cursor-pointer ${regBiometricMode === 'face'
-                          ? 'border-purple-500 bg-purple-50/70 shadow-xs'
-                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                        ? 'border-purple-500 bg-purple-50/70 shadow-xs'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
                         }`}
                     >
                       <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${regBiometricMode === 'face' ? 'bg-purple-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
@@ -2925,8 +2925,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                       type="button"
                       onClick={() => setRegBiometricMode('fingerprint')}
                       className={`p-3 rounded-2xl border-2 flex items-center gap-3 text-left transition-all cursor-pointer ${regBiometricMode === 'fingerprint'
-                          ? 'border-emerald-500 bg-emerald-50/70 shadow-xs'
-                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                        ? 'border-emerald-500 bg-emerald-50/70 shadow-xs'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
                         }`}
                     >
                       <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${regBiometricMode === 'fingerprint' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
@@ -3000,8 +3000,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border ${formData.face_descriptor?.length === 128
-                        ? 'bg-purple-50 text-purple-800 border-purple-300'
-                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                      ? 'bg-purple-50 text-purple-800 border-purple-300'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
                       }`}
                   >
                     <span>Face: {formData.face_descriptor?.length === 128 ? 'Ready' : 'Optional'}</span>
@@ -3010,8 +3010,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
 
                   <span
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border ${(finger1.samples?.length || 0) >= 3
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
                       }`}
                   >
                     <span>Primary: {finger1.samples?.length || 0}/3</span>
@@ -3020,8 +3020,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
 
                   <span
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border ${(finger2.samples?.length || 0) >= 3
-                        ? 'bg-blue-50 text-blue-800 border-blue-300'
-                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                      ? 'bg-blue-50 text-blue-800 border-blue-300'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
                       }`}
                   >
                     <span>Backup: {finger2.samples?.length || 0}/3</span>
@@ -3092,18 +3092,18 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
               <div className="flex items-center space-x-2">
                 <span
                   className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-bold border ${hwPhase === 'initializing'
-                      ? 'bg-amber-50 text-amber-800 border-amber-200'
-                      : hwStatus.connected
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : 'bg-rose-50 text-rose-700 border-rose-200'
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : hwStatus.connected
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-50 text-rose-700 border-rose-200'
                     }`}
                 >
                   <span
                     className={`w-2 h-2 rounded-full ${hwPhase === 'initializing'
-                        ? 'bg-amber-500 animate-pulse'
-                        : hwStatus.connected
-                          ? 'bg-emerald-500 animate-pulse'
-                          : 'bg-rose-500'
+                      ? 'bg-amber-500 animate-pulse'
+                      : hwStatus.connected
+                        ? 'bg-emerald-500 animate-pulse'
+                        : 'bg-rose-500'
                       }`}
                   />
                   <span>
@@ -3318,8 +3318,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border ${(editingEmployee.face_descriptor || editingEmployee.embedding)?.length === 128
-                        ? 'bg-purple-50 text-purple-800 border-purple-300'
-                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                      ? 'bg-purple-50 text-purple-800 border-purple-300'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
                       }`}
                   >
                     <span>
@@ -3332,8 +3332,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
 
                   <span
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border ${(editFinger1.samples?.length || 0) >= 3
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
                       }`}
                   >
                     <span>Primary: {editFinger1.samples?.length || 0}/3</span>
@@ -3342,8 +3342,8 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
 
                   <span
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border ${(editFinger2.samples?.length || 0) >= 3
-                        ? 'bg-blue-50 text-blue-800 border-blue-300'
-                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                      ? 'bg-blue-50 text-blue-800 border-blue-300'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
                       }`}
                   >
                     <span>Backup: {editFinger2.samples?.length || 0}/3</span>
@@ -3380,12 +3380,12 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
         <div className="fixed top-5 right-5 z-[100] max-w-sm sm:max-w-md w-full pointer-events-auto transition-all animate-in slide-in-from-top-4 fade-in duration-200">
           <div
             className={`p-4 rounded-2xl border shadow-2xl flex items-start gap-3 backdrop-blur-md ${notification.type === 'success'
-                ? 'bg-emerald-950/95 text-white border-emerald-500/50 shadow-emerald-950/40'
-                : notification.type === 'error'
-                  ? 'bg-rose-950/95 text-white border-rose-500/50 shadow-rose-950/40'
-                  : notification.type === 'warning'
-                    ? 'bg-amber-950/95 text-white border-amber-500/50 shadow-amber-950/40'
-                    : 'bg-slate-900/95 text-white border-blue-500/50 shadow-slate-950/40'
+              ? 'bg-emerald-950/95 text-white border-emerald-500/50 shadow-emerald-950/40'
+              : notification.type === 'error'
+                ? 'bg-rose-950/95 text-white border-rose-500/50 shadow-rose-950/40'
+                : notification.type === 'warning'
+                  ? 'bg-amber-950/95 text-white border-amber-500/50 shadow-amber-950/40'
+                  : 'bg-slate-900/95 text-white border-blue-500/50 shadow-slate-950/40'
               }`}
           >
             {/* Status Icon */}

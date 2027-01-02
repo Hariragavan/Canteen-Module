@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { Order, VerificationResult } from '../../types';
 import type { ScannerDiagnosticInfo } from '../../hooks/useBarcodeScanner';
 import { canteenService, formatTokenNumber } from '../../services/canteenService';
-import { apiClient } from '../../services/apiClient';
+import { apiClient, getApiBaseUrl } from '../../services/apiClient';
 import { soundEngine } from '../../services/soundEngine';
 import { startCameraWithFacingMode } from '../../services/faceMatcherService';
 import jsQR from 'jsqr';
@@ -164,7 +164,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
   useEffect(() => {
     const timer = setInterval(async () => {
       try {
-        const res = await fetch(`/api/qr/latest?since=${lastEsp32ScanAtRef.current}`);
+        const res = await fetch(`${getApiBaseUrl()}/qr/latest?since=${lastEsp32ScanAtRef.current}`);
         if (!res.ok) return;
         const data = await res.json();
         if (data?.hasNew && data?.scan?.qrCode) {
@@ -209,7 +209,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
 
     await canteenService.resetOrder(ord.orderUuid);
     soundEngine.playSelectSound();
-    setVerificationResult((prev) => 
+    setVerificationResult((prev) =>
       prev.order?.orderUuid === ord.orderUuid ? { type: 'IDLE' } : prev
     );
     loadOrders();
@@ -269,7 +269,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
         videoRef.current.srcObject = mediaStreamRef.current;
         videoRef.current.setAttribute('playsinline', 'true');
         videoRef.current.muted = true;
-        videoRef.current.play().catch(() => {});
+        videoRef.current.play().catch(() => { });
       }
     }
   }, [isCameraActive]);
@@ -391,11 +391,11 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
 
   return (
     <div className="w-full flex flex-col min-h-screen bg-slate-50 select-none">
-      
+
       {/* 1. DEDICATED TOP HEADER BAR: Back Button, Printer Details, Sound on Left; Fullscreen on Right */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-3">
-          
+
           {/* Top Left: Back Button, Suvayum Logo, Printer Details, Sound */}
           <div className="flex items-center space-x-2 sm:space-x-3 flex-wrap">
             <img
@@ -485,11 +485,10 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
             <button
               type="button"
               onClick={handleToggleAudio}
-              className={`p-2 rounded-xl border transition-all active:scale-95 cursor-pointer shadow-2xs ${
-                isAudioOn
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
-                  : 'bg-slate-100 text-slate-400 border-slate-200 hover:bg-slate-200'
-              }`}
+              className={`p-2 rounded-xl border transition-all active:scale-95 cursor-pointer shadow-2xs ${isAudioOn
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
+                : 'bg-slate-100 text-slate-400 border-slate-200 hover:bg-slate-200'
+                }`}
               title={isAudioOn ? 'Audio Chime Enabled (Click to Mute)' : 'Audio Chime Muted (Click to Enable)'}
             >
               {isAudioOn ? <Volume2 className="w-4 h-4 text-emerald-600" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
@@ -522,19 +521,18 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
 
         {/* PRIMARY ROW: LEFT SCANNER (Small) & RIGHT TOKEN VERIFIED SECTION */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          
+
           {/* LEFT: Small Camera Scanner Box (4 cols) */}
           <div className="lg:col-span-4 xl:col-span-4 bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3">
-            
+
             {/* Header */}
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <div className="flex items-center space-x-2 text-slate-800">
                 <Camera className="w-4 h-4 text-emerald-600" />
                 <h3 className="font-bold text-xs sm:text-sm text-slate-900">QR Scanner Camera</h3>
               </div>
-              <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-bold border ${
-                isCameraActive ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'
-              }`}>
+              <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-bold border ${isCameraActive ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'
+                }`}>
                 {isCameraActive ? '● Live' : 'Camera Off'}
               </span>
             </div>
@@ -546,21 +544,20 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                 playsInline
                 muted
                 autoPlay
-                onLoadedMetadata={() => videoRef.current?.play().catch(() => {})}
-                className={`w-full h-full object-cover transition-opacity duration-300 ${
-                  isCameraActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                } ${facingMode === 'user' ? 'mirror' : ''}`}
+                onLoadedMetadata={() => videoRef.current?.play().catch(() => { })}
+                className={`w-full h-full object-cover transition-opacity duration-300 ${isCameraActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  } ${facingMode === 'user' ? 'mirror' : ''}`}
               />
 
               {!isCameraActive ? (
-                <div 
+                <div
                   onClick={() => startCamera(facingMode)}
                   className="absolute inset-0 bg-white flex flex-col items-center justify-center p-4 text-center z-10 cursor-pointer group select-none transition-colors hover:bg-slate-50/80"
                 >
                   <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 mb-2 shadow-2xs group-hover:scale-105 transition-transform">
                     <Camera className="w-6 h-6" />
                   </div>
-                  
+
                   {/* Centered Text with White Background Badge */}
                   <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-white border border-slate-200 shadow-2xs group-hover:border-emerald-400 group-hover:bg-emerald-50 transition-colors">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -699,7 +696,7 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
 
           {/* RIGHT: Token Verified Section (8 cols) */}
           <div className="lg:col-span-8 xl:col-span-8 flex flex-col justify-stretch">
-            
+
             {/* IDLE: Awaiting QR Slip Scan */}
             {verificationResult.type === 'IDLE' && (
               <div className="bg-white border-2 border-dashed border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm flex flex-col items-center justify-center text-center h-full min-h-[260px] transition-all">
@@ -799,10 +796,10 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
 
         {/* SECONDARY ROW: UNCLAIMED SLIPS & MANUAL INPUT (Left 5 cols) + TODAY'S DISPENSE FEED (Right 7 cols) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          
+
           {/* Left: Unclaimed Slips & Manual Input */}
           <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col gap-4">
-            
+
             {/* Unclaimed Printed Slips */}
             <div>
               <div className="flex items-center justify-between mb-2.5">
@@ -930,75 +927,75 @@ export const StaffScannerView: React.FC<StaffScannerViewProps> = ({
                     recentDispensed
                       .filter((o) => o.status === 'SERVED')
                       .map((o) => {
-                      const dayMonth = (() => {
-                        if (o.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(o.dateStr)) {
-                          const [, m, d] = o.dateStr.split('-');
-                          return `(${d}/${m})`;
-                        }
-                        if (o.timestamp) {
-                          const dt = new Date(o.timestamp);
-                          return `(${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')})`;
-                        }
-                        return '';
-                      })();
-                      return (
-                      <tr key={o.id} className="hover:bg-slate-50 transition-colors">
-                        <td className="p-2.5 font-mono font-bold text-slate-900">
-                          #{formatTokenNumber(o.token)}
-                        </td>
-                        <td className="p-2.5">
-                          <div className="font-bold text-slate-900">{o.name}</div>
-                          <div className="text-[10px] text-slate-400 font-mono">{o.userId}</div>
-                        </td>
-                        <td className="p-2.5 font-semibold text-slate-800">{o.meal}</td>
-                        <td className="p-2.5">
-                          {o.status === 'SERVED' ? (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                              SERVED
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                              PRINTED
-                            </span>
-                          )}
-                        </td>
-                        <td className="p-2.5 font-mono text-slate-600 whitespace-nowrap">
-                          {o.servedAt ? (
-                            <>
-                              {o.servedAt}
-                              {dayMonth && (
-                                <span className="text-slate-500 font-semibold ml-1">{dayMonth}</span>
+                        const dayMonth = (() => {
+                          if (o.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(o.dateStr)) {
+                            const [, m, d] = o.dateStr.split('-');
+                            return `(${d}/${m})`;
+                          }
+                          if (o.timestamp) {
+                            const dt = new Date(o.timestamp);
+                            return `(${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')})`;
+                          }
+                          return '';
+                        })();
+                        return (
+                          <tr key={o.id} className="hover:bg-slate-50 transition-colors">
+                            <td className="p-2.5 font-mono font-bold text-slate-900">
+                              #{formatTokenNumber(o.token)}
+                            </td>
+                            <td className="p-2.5">
+                              <div className="font-bold text-slate-900">{o.name}</div>
+                              <div className="text-[10px] text-slate-400 font-mono">{o.userId}</div>
+                            </td>
+                            <td className="p-2.5 font-semibold text-slate-800">{o.meal}</td>
+                            <td className="p-2.5">
+                              {o.status === 'SERVED' ? (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  SERVED
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                  PRINTED
+                                </span>
                               )}
-                            </>
-                          ) : (
-                            <span className="text-amber-600 italic">In Queue</span>
-                          )}
-                        </td>
-                        <td className="p-2.5 text-right">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const res = await fetch(`/api/orders/${encodeURIComponent(o.orderUuid)}/reset`, {
-                                  method: 'PATCH',
-                                });
-                                if (res.ok) {
-                                  await canteenService.syncOrdersToday();
-                                  loadOrders();
-                                  soundEngine.playSelectSound();
-                                }
-                              } catch {
-                                // ignore
-                              }
-                            }}
-                            className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[10px] font-bold cursor-pointer transition-all"
-                          >
-                            Reset
-                          </button>
-                        </td>
-                      </tr>
-                      );
-                    })
+                            </td>
+                            <td className="p-2.5 font-mono text-slate-600 whitespace-nowrap">
+                              {o.servedAt ? (
+                                <>
+                                  {o.servedAt}
+                                  {dayMonth && (
+                                    <span className="text-slate-500 font-semibold ml-1">{dayMonth}</span>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="text-amber-600 italic">In Queue</span>
+                              )}
+                            </td>
+                            <td className="p-2.5 text-right">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const res = await fetch(`/api/orders/${encodeURIComponent(o.orderUuid)}/reset`, {
+                                      method: 'PATCH',
+                                    });
+                                    if (res.ok) {
+                                      await canteenService.syncOrdersToday();
+                                      loadOrders();
+                                      soundEngine.playSelectSound();
+                                    }
+                                  } catch {
+                                    // ignore
+                                  }
+                                }}
+                                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[10px] font-bold cursor-pointer transition-all"
+                              >
+                                Reset
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
                   )}
                 </tbody>
               </table>

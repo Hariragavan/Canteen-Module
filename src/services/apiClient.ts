@@ -29,8 +29,16 @@ export interface DbStatusInfo {
   };
 }
 
+export function getApiBaseUrl(): string {
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/canteen-module')) {
+    return '/canteen-module/api';
+  }
+  const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+  return base ? `${base}/api` : '/api';
+}
+
 class ApiClient {
-  private baseUrl = '/api';
+  private baseUrl = getApiBaseUrl();
   private subscribers: Set<() => void> = new Set();
   private pollInterval: number | null = null;
   private localHardwareBaseUrl: string | null = null;

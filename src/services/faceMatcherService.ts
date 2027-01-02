@@ -111,6 +111,13 @@ export async function startCameraWithFacingMode(
     await new Promise((resolve) => setTimeout(resolve, 300));
   }
 
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'this URL';
+    throw new Error(
+      `Camera API is blocked on insecure HTTP (${origin}). Use HTTPS, localhost, or whitelist ${origin} in chrome://flags/#unsafely-treat-insecure-origin-as-secure.`
+    );
+  }
+
   let stream: MediaStream | null = null;
   let detectedFacingMode: 'user' | 'environment' = facingMode;
 
